@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <locale>
 #include <numbers>
+#include <algorithm>
 namespace overscan {
 namespace {
 constexpr int limit=100000;
@@ -20,11 +21,15 @@ Plan calculate(const Input& i){
  if(!std::isfinite(i.value)||i.value<=0)throw std::invalid_argument("Invalid render size");
  const Size f{i.plate.w+m.left+m.right,i.plate.h+m.top+m.bottom};size(f);
  Size r; double s;
- if(i.mode==RenderMode::Height){r.h=roundSafe(i.value); if(!r.h)throw std::invalid_argument("Invalid height");r.w=ceilRatio(std::int64_t(f.w)*r.h,f.h);s=double(r.h)/f.h;}
+ if(i.mode==RenderMode::Exact){r={roundSafe(i.value),i.exactHeight};size(r);s=std::min(double(r.w)/f.w,double(r.h)/f.h);}
+ else if(i.mode==RenderMode::Height){r.h=roundSafe(i.value); if(!r.h)throw std::invalid_argument("Invalid height");r.w=ceilRatio(std::int64_t(f.w)*r.h,f.h);s=double(r.h)/f.h;}
  else {r.w=roundSafe(i.mode==RenderMode::Percent?f.w*i.value/100:i.value);if(!r.w)throw std::invalid_argument("Invalid width");r.h=ceilRatio(std::int64_t(f.h)*r.w,f.w);s=double(r.w)/f.w;}
  size(r);const double inv=1/s; const double px=(r.w*inv-f.w)/2,py=(r.h*inv-f.h)/2;
  return {i.plate,f,r,m,s,i.pixelAspect,inv,px,py,-m.left-px,-m.bottom-py,{-double(m.left),-double(m.bottom),double(i.plate.w+m.right),double(i.plate.h+m.top)},{(m.left+px)*s,(m.bottom+py)*s,(m.left+px+i.plate.w)*s,(m.bottom+py+i.plate.h)*s}};
 }
+double focalFromFov(double filmWidth,double radians){if(!std::isfinite(filmWidth)||filmWidth<=0||!std::isfinite(radians)||radians<=0||radians>=std::numbers::pi)throw std::invalid_argument("Invalid camera optics");return filmWidth/(2*std::tan(radians/2));}
+double fovFromFocal(double filmWidth,double focal){if(!std::isfinite(filmWidth)||filmWidth<=0||!std::isfinite(focal)||focal<=0)throw std::invalid_argument("Invalid camera optics");return 2*std::atan(filmWidth/(2*focal));}
+double expandedFocal(double cropFocal,const Plan& p){if(!std::isfinite(cropFocal)||cropFocal<=0)throw std::invalid_argument("Invalid focal length");return cropFocal/p.horizontalGateMultiplier();}
 double expandHorizontalFov(double radians,const Plan& p){if(!std::isfinite(radians)||radians<=0||radians>=std::numbers::pi)throw std::invalid_argument("Invalid perspective FOV");return 2*std::atan(std::tan(radians/2)*p.horizontalGateMultiplier());}
 std::string nukeNodes(const Plan& p){std::ostringstream o;o.imbue(std::locale::classic());o<<std::setprecision(15);
  o<<"Transform {\n center {0 0}\n scale "<<p.inverse<<"\n translate {"<<p.shiftX<<' '<<p.shiftY<<"}\n name CG_To_Plate\n}\nReformat {\n type \"to box\"\n box_width "<<p.plate.w<<"\n box_height "<<p.plate.h<<"\n box_pixel_aspect "<<p.pixelAspect<<"\n box_fixed true\n resize none\n center false\n pbb true\n name Plate_Format\n}\nCrop {\n box {"<<p.bbox.x0<<' '<<p.bbox.y0<<' '<<p.bbox.x1<<' '<<p.bbox.y1<<"}\n reformat false\n intersect false\n name Overscan_BBox\n}\n";return o.str();}

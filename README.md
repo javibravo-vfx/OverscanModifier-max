@@ -59,3 +59,11 @@ References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027
 - Downloads only after user confirmation; validates the release SHA-256 checksum.
 - Waits for Max to close before atomically replacing the installed DLM, keeping one .bak backup. Windows may prompt for elevation for Program Files.
 - This is separate from the Auto update checkbox for camera/render parameters.
+
+### Alpha 0.1.3
+- Native 108-DLU command-panel width, section dividers and three overscan mode icons.
+- Plate presets use active image dimensions and film width for specific acquisition modes. HD/UHD/DCI generic presets keep current film width. Verify the actual show plate and crop against camera metadata.
+- Explicit editable crop focal length and film width; extended focal length is calculated as crop focal divided by the horizontal gate multiplier, then applied to the Standard camera and read back.
+- Live sync (300 ms) commits/refreshes Render Setup and follows external size and pixel-aspect edits. Exact external resolution is preserved via centered padding rather than stretching the plate.
+- Output sync works independently of camera lens adapter; unsupported lenses report a warning. Standard camera aperture is a global Render Setup setting.
+- Sources: ARRI ALEXA Mini, ALEXA 35 and Mini LF official technical data; Sony VENICE official technical data; RED V-RAPTOR 8K VV technical specifications.
