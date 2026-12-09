@@ -86,6 +86,23 @@ struct LocalCamera{
  double originalFilmMM(TimeValue t)const{
   double current=filmMM(t);if(film&&film.live()){auto raw=film.value(t);if(raw>0)return current*film.original(t)/raw;}return current;
  }
+ // Lens breathing narrows the view with focus distance, so the framing no longer
+ // matches a pinhole camera with the same lens and film.
+ bool breathing(TimeValue t)const{
+  try{
+   if(type!=CameraKind::Physical&&type!=CameraKind::VRay)return false;
+   if(specify&&specify.boolean(t)!=0)return false; // explicit FOV: focus does not change the view
+   if(type==CameraKind::Physical){
+    auto amount=findSlot(camera,{L"lens_breathing_amount",L"lens_breathing"});
+    return amount&&std::abs(amount.value(t))>1e-6;
+   }
+   // V-Ray: compare the camera's reported FOV with the pinhole FOV of its lens.
+   double f=focal?focal.value(t):0,z=zoom?zoom.value(t):1,w=film?film.value(t):0;
+   if(!(f>0&&z>0&&w>0))return false;
+   double pinhole=std::atan(w/(2*f*z)),actual=camera->GetFOV(t)/2;
+   return std::isfinite(actual)&&std::abs(std::tan(actual)/std::tan(pinhole)-1)>2e-4;
+  }catch(...){return false;}
+ }
  bool explicitFov(TimeValue t)const{
   if(type==CameraKind::Corona){if(!coronaFov&&!zoom)throw std::runtime_error("Corona camera FOV/focal track unavailable");return coronaFov;}
   if(!specify)throw std::runtime_error("Camera Specify FOV parameter unavailable");

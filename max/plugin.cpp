@@ -40,7 +40,7 @@ struct Data {
  double gx0=0,gy0=0,gx1=0,gy1=0;
 };
 struct Optics {
- int version=1, exactHeight=0, outputApplied=0, labelFlags=15; // 1 render, 2 overscan, 4 plate, 8 not-active warning
+ int version=1, exactHeight=0, outputApplied=0, labelFlags=31; // 1 render, 2 overscan, 4 plate, 8 warnings, 16 render scale %
  double film=0, cropLens=0, oldFilm=0, appliedFilm=0, appliedGate=1;
 };
 struct CameraSettings {int version=1,overrideFilm=0,filmApplied=0,baked=0;};
@@ -255,7 +255,7 @@ public:
   put(h,IDC_OW,d.omode==2?d.percent:d.omode==1?d.left:d.fullW);put(h,IDC_OH,d.omode==1?d.top:d.fullH);
   SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);
   CheckDlgButton(h,IDC_GUIDE,d.show?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_AUTO,syncFromRenderSetup?BST_CHECKED:BST_UNCHECKED);
-  CheckDlgButton(h,IDC_LABEL_RENDER,optics.labelFlags&1?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_OVER,optics.labelFlags&2?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_PLATE,optics.labelFlags&4?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_WARN,optics.labelFlags&8?BST_CHECKED:BST_UNCHECKED);
+  CheckDlgButton(h,IDC_LABEL_RENDER,optics.labelFlags&1?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_OVER,optics.labelFlags&2?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_PLATE,optics.labelFlags&4?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_WARN,optics.labelFlags&8?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_SCALE,optics.labelFlags&16?BST_CHECKED:BST_UNCHECKED);
   visibleModes(h);renderFields(h);writing=false;
  }
  void readFields(HWND h){
@@ -537,6 +537,7 @@ public:
   if(id>=IDC_MODE_FULL&&id<=IDC_MODE_PERCENT){m->changeMode(h,id-IDC_MODE_FULL);return TRUE;}
   if(id==IDC_PLUGIN_UPDATE){try{updater::launch(h,instance);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
   if(id>=IDC_LABEL_RENDER&&id<=IDC_LABEL_PLATE){int bit=1<<(id-IDC_LABEL_RENDER);if(IsDlgButtonChecked(h,id)==BST_CHECKED)m->optics.labelFlags|=bit;else m->optics.labelFlags&=~bit;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
+  if(id==IDC_LABEL_SCALE){if(IsDlgButtonChecked(h,id)==BST_CHECKED)m->optics.labelFlags|=16;else m->optics.labelFlags&=~16;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_LABEL_WARN){if(IsDlgButtonChecked(h,id)==BST_CHECKED)m->optics.labelFlags|=8;else m->optics.labelFlags&=~8;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_GUIDE){m->d.show=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_OVERRIDE_FILM){
@@ -615,6 +616,13 @@ public:
    std::wstring plate=L"Plate "+std::to_wstring(p.plate.w)+L" x "+std::to_wstring(p.plate.h);
    std::wstring full=L"Overscan "+std::to_wstring(p.expanded.w)+L" x "+std::to_wstring(p.expanded.h);
    std::wstring render=std::to_wstring(p.render.w)+L" x "+std::to_wstring(p.render.h);
+   const int flags=m->optics.labelFlags;
+   // Render scale relative to the full overscan size, only when it is not 100%.
+   if((flags&16)&&std::abs(p.scale*100-100)>=0.005){
+    std::wostringstream pct;pct.imbue(std::locale::classic());pct<<std::fixed<<std::setprecision(2)<<p.scale*100;
+    std::wstring v=pct.str();while(!v.empty()&&v.back()==L'0')v.pop_back();if(!v.empty()&&v.back()==L'.')v.pop_back();
+    render+=L" ("+v+L"%)";
+   }
    if(!applied&&!inactive)render+=L" (preview)";
    const auto originalSize=gw->GetTextPointSize();const auto originalWeight=gw->GetTextWeight();
    auto label=[&](const std::wstring& text,double xx,double yy,int align,bool centerY){
@@ -623,12 +631,17 @@ public:
     int py=int(yy)-(centerY?int(extent.cy)/2:0);
     IPoint3 tpos(std::max(2,px),std::max(2,py),0);gw->wText(&tpos,text.c_str());
    };
-   int flags=m->optics.labelFlags;
    if(flags&1){gw->SetTextPointSize(12);gw->SetTextWeight(400);gw->setColor(TEXT_COLOR,0.96f,0.96f,0.96f);SIZE extent{};gw->getTextExtents(render.c_str(),&extent);label(render,x+w/2.0,y+extent.cy+5,1,false);}
    gw->SetTextPointSize(11);gw->SetTextWeight(400);
    if(flags&2){gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);const auto edge=point(0.998,0.002);constexpr int inset=6;label(full,edge.x-inset,edge.y-inset,2,false);}
    if(flags&4){gw->setColor(TEXT_COLOR,0.25f,0.82f,0.93f);auto inner=point(b.x0/p.render.w,b.y1/p.render.h);SIZE extent{};gw->getTextExtents(plate.c_str(),&extent);label(plate,inner.x+6,inner.y+extent.cy+6,0,false);}
-   if(inactive&&(m->optics.labelFlags&8)){
+   if((flags&8)&&LocalCamera(camera).breathing(t)){
+    // Same size as the render label, bold orange, centered along the bottom.
+    const std::wstring warn=L"LENS BREATHING ON";
+    gw->SetTextPointSize(12);gw->SetTextWeight(700);gw->setColor(TEXT_COLOR,1.0f,0.55f,0.1f);
+    label(warn,x+w/2.0,y+h-6,1,false);
+   }
+   if(inactive&&(flags&8)){
     // Twice the render label size, safe-frame yellow, centered in the frame.
     const std::wstring warn=L"NOT ACTIVE OUTPUT";
     gw->SetTextPointSize(24);gw->SetTextWeight(700);gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);
