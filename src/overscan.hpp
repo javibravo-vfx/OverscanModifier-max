@@ -22,5 +22,7 @@ double focalFromFov(double filmWidth,double radians);
 double fovFromFocal(double filmWidth,double focal);
 double expandedFocal(double cropFocal,const Plan& p);
 double expandHorizontalFov(double radians, const Plan& p);
+// A physical camera zoom scales the intrinsic focal length, not the physical lens.
+double projectionZoomMultiplier(double originalFilm,double targetFilm,double gate);
 std::string nukeNodes(const Plan& p);
 }
