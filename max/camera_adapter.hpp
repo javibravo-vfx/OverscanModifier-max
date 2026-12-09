@@ -14,7 +14,7 @@ CameraKind kind(CameraObject* c){
  if(c->ClassID()==Class_ID(SIMPLE_CAM_CLASS_ID,0)||c->ClassID()==Class_ID(LOOKAT_CAM_CLASS_ID,0))return CameraKind::Standard;
  if(c->ClassID()==MaxSDK::IPhysicalCamera::GetClassID())return CameraKind::Physical;
  MSTR s;c->GetClassName(s,false);auto n=normalized(s.data());
- if(n==L"vrayphysicalcamera"||n==L"vraycamera")return CameraKind::VRay;
+ if(n==L"vrayphysicalcamera"||n==L"vraycamera"||n==L"vrayphysicalcam"||n==L"vraycam")return CameraKind::VRay;
  return CameraKind::Unknown;
 }
 const wchar_t* kindName(CameraKind k){
