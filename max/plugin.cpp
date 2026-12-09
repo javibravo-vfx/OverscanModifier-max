@@ -32,7 +32,7 @@ struct Data {
  double gx0=0,gy0=0,gx1=0,gy1=0;
 };
 struct Optics {
- int version=1, exactHeight=0, outputApplied=0;
+ int version=1, exactHeight=0, outputApplied=0, labelFlags=3;
  double film=0, cropLens=0, oldFilm=0, appliedFilm=0, appliedGate=1;
 };
 struct Preset {const wchar_t* name;int w,h;double film;};
@@ -64,7 +64,7 @@ public:
   if(fresh){fresh=false;d.pw=d.fullW=std::max(1,ip->GetRendWidth());d.ph=d.fullH=std::max(1,ip->GetRendHeight());d.par=ip->GetRendPixelAspect();d.left=d.right=d.top=d.bottom=0;d.omode=2;d.percent=0;d.rmode=0;d.renderValue=d.fullW;}
   if(optics.film<=0||optics.cropLens<=0){
    optics.film=std::max(0.1f,ip->GetRendApertureWidth());
-   try{auto* c=baseCamera(selected());if(!c)throw std::runtime_error("No camera");optics.cropLens=focalFromFov(optics.film,d.applied?d.oldFov:c->GetFOV(ip->GetTime()));}catch(...){optics.cropLens=50;}
+   try{auto* c=ip->GetSelNodeCount()==1?baseCamera(ip->GetSelNode(0)):nullptr;if(!c)throw std::runtime_error("No camera");optics.cropLens=focalFromFov(optics.film,d.applied?d.oldFov:c->GetFOV(ip->GetTime()));}catch(...){optics.cropLens=50;}
    if(d.applied){optics.oldFilm=optics.appliedFilm=optics.film;optics.outputApplied=1;try{optics.appliedGate=plan().horizontalGateMultiplier();}catch(...){}}
   }
   snapshot();
@@ -117,7 +117,7 @@ public:
  void drawMode(const DRAWITEMSTRUCT& b){
   RECT r=b.rcItem; HDC dc=b.hDC; int mode=b.CtlID==IDC_MODE_FULL?0:b.CtlID==IDC_MODE_MARGIN?1:2; bool on=mode==d.omode;
   FillRect(dc,&r,GetSysColorBrush(COLOR_BTNFACE));HBRUSH brush=CreateSolidBrush(on?RGB(45,157,177):GetSysColor(COLOR_3DSHADOW));FrameRect(dc,&r,brush);DeleteObject(brush);
-  int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;int k=std::max(3,(r.bottom-r.top)/4);
+  int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;int k=std::max(3,int((r.bottom-r.top)/4));
   HPEN pen=CreatePen(PS_SOLID,on?2:1,on?RGB(45,157,177):GetSysColor(COLOR_BTNTEXT));auto old=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,on?RGB(45,157,177):GetSysColor(COLOR_BTNTEXT));
   if(mode==2){DrawTextW(dc,L"%",1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);}
   else if(mode==0){Rectangle(dc,cx-k*2,cy-k,cx+k*2+1,cy+k+1);Rectangle(dc,cx-k,cy-k/2,cx+k+1,cy+k/2+1);}
@@ -137,6 +137,7 @@ public:
   put(h,IDC_OW,d.omode==2?d.percent:d.fullW);put(h,IDC_OH,d.fullH);put(h,IDC_L,d.left);put(h,IDC_R,d.right);put(h,IDC_T,d.top);put(h,IDC_B,d.bottom);
   SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);
   CheckDlgButton(h,IDC_GUIDE,d.show?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_AUTO,automatic?BST_CHECKED:BST_UNCHECKED);
+  CheckDlgButton(h,IDC_LABEL_RENDER,optics.labelFlags&1?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_OVER,optics.labelFlags&2?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_PLATE,optics.labelFlags&4?BST_CHECKED:BST_UNCHECKED);
   visibleModes(h);renderFields(h);writing=false;
  }
  void readFields(HWND h){
@@ -285,6 +286,7 @@ public:
   if(code!=BN_CLICKED)return FALSE;
   if(id>=IDC_MODE_FULL&&id<=IDC_MODE_PERCENT){m->changeMode(h,id-IDC_MODE_FULL);return TRUE;}
   if(id==IDC_PLUGIN_UPDATE){try{updater::launch(h,instance);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
+  if(id>=IDC_LABEL_RENDER&&id<=IDC_LABEL_PLATE){int bit=1<<(id-IDC_LABEL_RENDER);if(IsDlgButtonChecked(h,id)==BST_CHECKED)m->optics.labelFlags|=bit;else m->optics.labelFlags&=~bit;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_GUIDE){m->d.show=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_AUTO){m->automatic=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);if(m->automatic)m->commitFields(h);else m->status(h,L"Manual update");return TRUE;}
   if(id==IDC_APPLY||id==IDC_COPY){m->commitFields(h,id==IDC_APPLY,id==IDC_COPY);return TRUE;}
@@ -315,13 +317,23 @@ public:
    auto old=gw->getRndLimits();gw->setRndLimits(GW_WIREFRAME);
    gw->setColor(LINE_COLOR,0.9f,0.72f,0.25f);box(0.002,0.002,0.998,0.998);
    auto b=p.plateInRender;applied=applied&&std::abs(d.gx0-b.x0/p.render.w)<1e-6&&std::abs(d.gy0-b.y0/p.render.h)<1e-6&&std::abs(d.gx1-b.x1/p.render.w)<1e-6&&std::abs(d.gy1-b.y1/p.render.h)<1e-6;gw->setColor(LINE_COLOR,0.25f,0.82f,0.93f);box(b.x0/p.render.w,b.y0/p.render.h,b.x1/p.render.w,b.y1/p.render.h);
-   gw->setColor(TEXT_COLOR,0.25f,0.82f,0.93f);
    std::wstring plate=L"Plate "+std::to_wstring(p.plate.w)+L" x "+std::to_wstring(p.plate.h);
    std::wstring full=L"Overscan "+std::to_wstring(p.expanded.w)+L" x "+std::to_wstring(p.expanded.h);
-   std::wstring render=L"Render "+std::to_wstring(p.render.w)+L" x "+std::to_wstring(p.render.h);
+   std::wstring render=std::to_wstring(p.render.w)+L" x "+std::to_wstring(p.render.h);
    if(!applied)render+=L" (preview)";
-   IPoint3 p1(int(x)+8,int(y)+8,0),p2(int(x)+8,int(y)+30,0),p3(int(x)+8,int(y)+52,0);
-   gw->wText(&p1,plate.c_str());gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);gw->wText(&p2,full.c_str());gw->wText(&p3,render.c_str());
+   const auto originalSize=gw->GetTextPointSize();const auto originalWeight=gw->GetTextWeight();
+   auto label=[&](const std::wstring& text,double xx,double yy,int align,bool centerY){
+    SIZE extent{};gw->getTextExtents(text.c_str(),&extent);
+    int px=int(xx)-(align==1?int(extent.cx)/2:align==2?int(extent.cx):0);
+    int py=int(yy)-(centerY?int(extent.cy)/2:0);
+    IPoint3 tpos(std::max(2,px),std::max(2,py),0);gw->wText(&tpos,text.c_str());
+   };
+   int flags=m->optics.labelFlags;
+   if(flags&1){gw->SetTextPointSize(16);gw->SetTextWeight(600);gw->setColor(TEXT_COLOR,0.96f,0.96f,0.96f);label(render,q.right/2.0,q.bottom/2.0,1,true);}
+   gw->SetTextPointSize(11);gw->SetTextWeight(400);
+   if(flags&2){gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);SIZE extent{};gw->getTextExtents(full.c_str(),&extent);label(full,x+w-8,y+h-extent.cy-7,2,false);}
+   if(flags&4){gw->setColor(TEXT_COLOR,0.25f,0.82f,0.93f);auto inner=point(b.x0/p.render.w,b.y1/p.render.h);label(plate,inner.x+7,inner.y+7,0,false);}
+   gw->SetTextPointSize(originalSize);gw->SetTextWeight(originalWeight);
    gw->setRndLimits(old);
   }catch(...){}
  }

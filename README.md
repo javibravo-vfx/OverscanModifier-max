@@ -67,3 +67,4 @@ References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027
 - Live sync (300 ms) commits/refreshes Render Setup and follows external size and pixel-aspect edits. Exact external resolution is preserved via centered padding rather than stretching the plate.
 - Output sync works independently of camera lens adapter; unsupported lenses report a warning. Standard camera aperture is a global Render Setup setting.
 - Sources: ARRI ALEXA Mini, ALEXA 35 and Mini LF official technical data; Sony VENICE official technical data; RED V-RAPTOR 8K VV technical specifications.
+- Separate viewport label toggles: render resolution centered and larger, overscan at lower right, plate resolution off by default. The Guides checkbox controls all frame overlays.
