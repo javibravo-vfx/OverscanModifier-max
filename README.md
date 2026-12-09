@@ -82,3 +82,10 @@ References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027
 - Camera Optics now has aligned film and lens values, read-only camera type/source, independent Override, compact 16px mode icons with labels, and a separate About rollout collapsed by default (Javi Bravo, version, GitHub, updater). Viewport labels and Nuke export remain separate.
 - Bake converts wrapped native projection tracks to native sampled animation tracks; after baking, remove the modifier to share the scene. The baked modifier cannot be accidentally re-enabled.
 - Validation: the Windows SDK build and mathematical tests are not a 3ds Max runtime test. Test on a copy of the tracked camera, compare the plate frame, verify both FOV modes, override on/off, global aperture unchanged for local-sensor cameras, and export/re-import Alembic before production use. Corona cameras are not yet supported by the optical adapter.
+
+### Alpha 0.1.6
+- New modifiers start at 100% render scale: overscan expands the actual render automatically. Existing saved settings remain unchanged.
+- Native Max CustEdit and SpinnerControl fields; Enter commits and selects the value for replacement. Spinners on all numeric fields.
+- Plate → Set as base output records the Plate resolution and pixel aspect for restoration when disabling the modifier. If the modifier is off, it writes the base directly to Render Setup. The active overscan render stays expanded.
+- Separate Bake All section: camera animation tracks, output resolution/pixel aspect and active film-width override remain baked; remove the disabled modifier to share.
+- Added a second native modifier descriptor, **Overscan Modifier (V-Ray)**, with exact input class discovery from the installed V-Ray camera instead of the generic input filter. The original class ID remains compatible with existing scenes. V-Ray modifier-list visibility and renderer projection still need runtime verification.

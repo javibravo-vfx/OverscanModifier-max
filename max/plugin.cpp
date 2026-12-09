@@ -25,13 +25,22 @@
 using namespace overscan;
 namespace {
 HINSTANCE instance{};
-const Class_ID kClass(0x6b4f2a17,0x19c00371);
+const Class_ID kClass(0x6b4f2a17,0x19c00371), kVRayClass(0x6b4f2a19,0x19c00371);
+bool isOverscanClass(Class_ID id){return id==kClass||id==kVRayClass;}
+Class_ID vrayInputType(){
+ auto* ip=GetCOREInterface();if(!ip)return Class_ID(0,0);
+ if(ip->GetSelNodeCount()==1){auto* n=ip->GetSelNode(0);auto* o=n&&n->GetObjectRef()?n->GetObjectRef()->FindBaseObject():nullptr;
+  if(o&&o->SuperClassID()==CAMERA_CLASS_ID&&kind(dynamic_cast<CameraObject*>(o))==CameraKind::VRay)return o->ClassID();}
+ auto* list=ip->GetDllDir().ClassDir().GetClassList(CAMERA_CLASS_ID);
+ if(list)for(int i=1;i<=list->Count(ACC_ALL);++i){auto& entry=(*list)[i];auto n=normalized(entry.NonLocalizedClassName().data());if(n==L"vrayphysicalcamera"||n==L"vraycamera")return entry.ClassID();}
+ return Class_ID(0,0);
+}
 constexpr USHORT kChunk=0x6f01, kAutoChunk=0x6f02, kOpticsChunk=0x6f03, kCameraChunk=0x6f04;
 constexpr wchar_t name[]=L"Overscan Modifier";
 struct Data {
  int version=1, pw=3840,ph=2160, left=70,right=70,top=50,bottom=50;
- int omode=0,rmode=0,fullW=3980,fullH=2260,show=1;
- double percent=10,renderValue=1990,par=1;
+ int omode=0,rmode=2,fullW=3980,fullH=2260,show=1;
+ double percent=10,renderValue=100,par=1;
  int applied=0,oldW=0,oldH=0,appliedW=0,appliedH=0;
  float oldFov=0,appliedFov=0,oldPar=1,appliedPar=1;
  double gx0=0,gy0=0,gx1=0,gy1=0;
@@ -59,6 +68,8 @@ std::wstring wide(const std::string& s){return {s.begin(),s.end()};}
 void clipboard(HWND h,const std::string& s){std::wstring ws=wide(s);auto mem=GlobalAlloc(GMEM_MOVEABLE,(ws.size()+1)*sizeof(wchar_t));if(!mem)throw std::runtime_error("Clipboard allocation failed");auto p=GlobalLock(mem);if(!p){GlobalFree(mem);throw std::runtime_error("Clipboard lock failed");}std::memcpy(p,ws.c_str(),(ws.size()+1)*sizeof(wchar_t));GlobalUnlock(mem);if(!OpenClipboard(h)){GlobalFree(mem);throw std::runtime_error("Clipboard unavailable");}EmptyClipboard();if(!SetClipboardData(CF_UNICODETEXT,mem)){GlobalFree(mem);CloseClipboard();throw std::runtime_error("Clipboard write failed");}CloseClipboard();}
 class OverscanMod final:public Modifier {
 public:
+ explicit OverscanMod(bool vray=false):vrayVariant(vray){}
+ const bool vrayVariant;
  Data d; Optics optics; CameraSettings cameraSettings; IObjParam* ip=nullptr; HWND panel=nullptr,about=nullptr;
  bool fresh=true, automatic=true, writing=false, accelOwned=false, dirty=false, syncing=false;
  int lastEdit=0, seenW=0, seenH=0; double seenPar=0, seenFilm=0, seenFov=0;
@@ -68,7 +79,7 @@ public:
  void releaseKeys(){if(accelOwned){EnableAccelerators();accelOwned=false;}}
  void initDefaults(){
   auto* ip=GetCOREInterface();if(!ip)return;
-  if(fresh){fresh=false;d.pw=d.fullW=std::max(1,ip->GetRendWidth());d.ph=d.fullH=std::max(1,ip->GetRendHeight());d.par=ip->GetRendPixelAspect();d.left=d.right=d.top=d.bottom=0;d.omode=2;d.percent=0;d.rmode=0;d.renderValue=d.fullW;}
+  if(fresh){fresh=false;d.pw=d.fullW=std::max(1,ip->GetRendWidth());d.ph=d.fullH=std::max(1,ip->GetRendHeight());d.par=ip->GetRendPixelAspect();d.left=d.right=d.top=d.bottom=0;d.omode=2;d.percent=0;d.rmode=2;d.renderValue=100;}
   if(optics.film<=0){
    try{optics.film=filmWidth(baseCamera(selected()),ip->GetTime());}catch(...){optics.film=std::max(0.1f,ip->GetRendApertureWidth());}
    try{auto* c=ip->GetSelNodeCount()==1?baseCamera(ip->GetSelNode(0)):nullptr;if(!c)throw std::runtime_error("No camera");optics.cropLens=focalFromFov(optics.film,d.applied?d.oldFov:c->GetFOV(ip->GetTime()));}catch(...){optics.cropLens=50;}
@@ -87,13 +98,14 @@ public:
  void syncRenderDialog(){if(auto* i7=GetCOREInterface7())i7->UpdateRenderDialogParameters();}
  void safeFrame(INode* n){auto* ip=GetCOREInterface();auto& v=ip->GetViewExp(nullptr);if(v.GetViewCamera()==n&&!v.getSFDisplay())v.setSFDisplay(TRUE);}
 
- Class_ID ClassID() override{return kClass;}
+ Class_ID ClassID() override{return vrayVariant?kVRayClass:kClass;}
  const MCHAR* GetObjectName(bool) const override{return name;}
  void GetClassName(MSTR& s,bool) const override{s=name;}
  void DeleteThis() override{delete this;}
  ChannelMask ChannelsUsed() override{return static_cast<ChannelMask>(0);}
  ChannelMask ChannelsChanged() override{return static_cast<ChannelMask>(0);}
- Class_ID InputType() override{return anyObjectClassID;}
+ Class_ID InputType() override{return vrayVariant?vrayInputType():anyObjectClassID;}
+ bool AnyObjectFilter(Object* o) const override{auto* c=o?dynamic_cast<CameraObject*>(o->FindBaseObject()):nullptr;return c&&kind(c)!=CameraKind::Unknown;}
  void ModifyObject(TimeValue,ModContext&,ObjectState*,INode*) override{} // deliberate pass-through: portable, no per-evaluation mutation
  Interval LocalValidity(TimeValue) override{return FOREVER;}
  CreateMouseCallBack* GetCreateMouseCallBack() override{return nullptr;}
@@ -101,7 +113,7 @@ public:
  RefTargetHandle GetReference(int) override{return nullptr;}
  void SetReference(int,RefTargetHandle) override{}
  RefResult NotifyRefChanged(const Interval&,RefTargetHandle,PartID&,RefMessage,BOOL) override{return REF_SUCCEED;}
- RefTargetHandle Clone(RemapDir& remap) override{auto* m=new OverscanMod;m->d=d;m->optics=optics;m->cameraSettings=cameraSettings;m->fresh=fresh;m->automatic=automatic;BaseClone(this,m,remap);return m;}
+ RefTargetHandle Clone(RemapDir& remap) override{auto* m=new OverscanMod(vrayVariant);m->d=d;m->optics=optics;m->cameraSettings=cameraSettings;m->fresh=fresh;m->automatic=automatic;BaseClone(this,m,remap);return m;}
  IOResult Save(ISave* s) override{if(Modifier::Save(s)!=IO_OK)return IO_ERROR;s->BeginChunk(kChunk);ULONG n=0;auto r=s->WriteVoid(&d,sizeof(d),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(d))return IO_ERROR;int a=automatic?1:0;s->BeginChunk(kAutoChunk);n=0;r=s->WriteVoid(&a,sizeof(a),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(a))return IO_ERROR;s->BeginChunk(kOpticsChunk);n=0;r=s->WriteVoid(&optics,sizeof(optics),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(optics))return IO_ERROR;s->BeginChunk(kCameraChunk);r=s->WriteVoid(&cameraSettings,sizeof(cameraSettings),&n);s->EndChunk();return r==IO_OK&&n==sizeof(cameraSettings)?IO_OK:IO_ERROR;}
  IOResult Load(ILoad* s) override{if(Modifier::Load(s)!=IO_OK)return IO_ERROR;IOResult r;bool hasCamera=false;while((r=s->OpenChunk())==IO_OK){if(s->CurChunkID()==kChunk){Data tmp{};ULONG n=0;auto rr=s->ReadVoid(&tmp,sizeof(tmp),&n);if(rr!=IO_OK||n!=sizeof(tmp)||tmp.version!=1){s->CloseChunk();return IO_ERROR;}d=tmp;fresh=false;}else if(s->CurChunkID()==kAutoChunk){int a=1;ULONG n=0;if(s->ReadVoid(&a,sizeof(a),&n)!=IO_OK||n!=sizeof(a)){s->CloseChunk();return IO_ERROR;}automatic=a!=0;}else if(s->CurChunkID()==kOpticsChunk){ULONG n=0;Optics o{};if(s->ReadVoid(&o,sizeof(o),&n)!=IO_OK||n!=sizeof(o)||o.version!=1){s->CloseChunk();return IO_ERROR;}optics=o;}else if(s->CurChunkID()==kCameraChunk){ULONG n=0;CameraSettings cs{};if(s->ReadVoid(&cs,sizeof(cs),&n)!=IO_OK||n!=sizeof(cs)||cs.version!=1){s->CloseChunk();return IO_ERROR;}cameraSettings=cs;hasCamera=true;}s->CloseChunk();}if(!hasCamera&&d.applied&&optics.oldFilm>0&&std::abs(optics.oldFilm-optics.appliedFilm)>1e-4){cameraSettings.overrideFilm=1;cameraSettings.filmApplied=1;}return r==IO_END?IO_OK:r;}
  Plan plan() const{Input i{{d.pw,d.ph},{d.left,d.right,d.top,d.bottom},static_cast<RenderMode>(d.rmode),d.renderValue,d.par,optics.exactHeight};if(d.omode==0)i.margin=fromSize(i.plate,{d.fullW,d.fullH});else if(d.omode==2){auto margins=fromPercent(i.plate,d.percent);int x=(margins.left+margins.right+1)/2,y=(margins.top+margins.bottom+1)/2;i.margin={x,x,y,y};}return calculate(i);}
@@ -114,16 +126,39 @@ public:
   if(d.rmode==2)d.renderValue=std::min(d.renderValue,100.0);
   if(d.rmode==3){d.renderValue=std::min(d.renderValue,double(f.w));optics.exactHeight=std::min(optics.exactHeight,f.h);}
  }
- static double number(HWND h,int id){wchar_t b[128]{};GetDlgItemTextW(h,id,b,128);for(auto* c=b;*c;++c)if(*c==L',')*c=L'.';std::wistringstream in(b);in.imbue(std::locale::classic());double v=0;if(!(in>>v)||!std::isfinite(v))throw std::runtime_error("Invalid numeric field");in>>std::ws;if(!in.eof())throw std::runtime_error("Invalid numeric field");return v;}
+ static constexpr int editIds[]={IDC_PW,IDC_PH,IDC_PAR,IDC_OW,IDC_OH,IDC_RVALUE,IDC_RHEIGHT,IDC_RSCALE,IDC_FILM};
+ static int spinFor(int id){for(int j=0;j<9;++j)if(editIds[j]==id)return IDC_SPIN_PW+j;return 0;}
+ static bool isNumeric(int id){return spinFor(id)!=0;}
+ static void selectNumber(HWND h,int id){HWND edit=GetDlgItem(h,id),f=GetFocus();if(f&&(f==edit||IsChild(edit,f)))SendMessageW(f,EM_SETSEL,0,-1);}
+ void configureSpinner(HWND h,int id,bool floating,float min,float max,float step){
+  auto* spin=GetISpinner(GetDlgItem(h,spinFor(id)));if(!spin)return;
+  spin->LinkToEdit(GetDlgItem(h,id),floating?EDITTYPE_FLOAT:EDITTYPE_INT);
+  if(floating)spin->SetLimits(min,max,FALSE);else spin->SetLimits(int(min),int(max),FALSE);
+  spin->SetAutoScale(FALSE);spin->SetScale(step);ReleaseISpinner(spin);
+  if(auto* edit=GetICustEdit(GetDlgItem(h,id))){edit->WantReturn(TRUE);edit->SetNotifyOnKillFocus(TRUE);ReleaseICustEdit(edit);}
+ }
+ void configureOverscanSpinners(HWND h){configureSpinner(h,IDC_OW,d.omode==2,d.omode==0?1.0f:0.0f,100000.0f,d.omode==2?0.1f:1.0f);configureSpinner(h,IDC_OH,false,d.omode==0?1.0f:0.0f,100000,1);}
+ void configureSpinners(HWND h){
+  for(int id:{IDC_PW,IDC_PH,IDC_RVALUE,IDC_RHEIGHT})configureSpinner(h,id,false,1,100000,1);
+  configureSpinner(h,IDC_PAR,true,0.001f,100,0.01f);configureSpinner(h,IDC_RSCALE,true,0.001f,100,0.1f);
+  configureSpinner(h,IDC_FILM,true,0.1f,1000,0.1f);configureOverscanSpinners(h);
+ }
+ static double number(HWND h,int id){wchar_t b[128]{};auto* edit=GetICustEdit(GetDlgItem(h,id));if(!edit)throw std::runtime_error("Numeric control unavailable");edit->GetText(b,128);ReleaseICustEdit(edit);for(auto* c=b;*c;++c)if(*c==L',')*c=L'.';std::wistringstream in(b);in.imbue(std::locale::classic());double v=0;if(!(in>>v)||!std::isfinite(v))throw std::runtime_error("Invalid numeric field");in>>std::ws;if(!in.eof())throw std::runtime_error("Invalid numeric field");return v;}
  static int integer(HWND h,int id){double v=number(h,id);if(v<0||v>100000||v!=std::floor(v))throw std::runtime_error("Expected integer, 0-100000");return int(v);}
- static void put(HWND h,int id,double value){std::wostringstream s;s.imbue(std::locale::classic());s.precision(12);s<<value;SetDlgItemTextW(h,id,s.str().c_str());}
+ void put(HWND h,int id,double value){
+  // Sync the spinner's internal value as well as its linked native edit.
+  if(auto* spin=GetISpinner(GetDlgItem(h,spinFor(id)))){bool floating=id==IDC_PAR||id==IDC_RSCALE||id==IDC_FILM||(id==IDC_OW&&d.omode==2);
+   if(floating)spin->SetValue(float(value),FALSE);else spin->SetValue(int(value),FALSE);ReleaseISpinner(spin);}
+  if(auto* edit=GetICustEdit(GetDlgItem(h,id))){std::wostringstream s;s.imbue(std::locale::classic());s.precision(10);s<<value;edit->SetText(s.str().c_str());ReleaseICustEdit(edit);}
+ }
+ void enableFilm(HWND h){EnableWindow(GetDlgItem(h,IDC_FILM),cameraSettings.overrideFilm!=0);EnableWindow(GetDlgItem(h,IDC_SPIN_FILM),cameraSettings.overrideFilm!=0);}
  int matchingPreset()const{
   for(int j=1;j<int(sizeof(presets)/sizeof(presets[0]));++j)if(d.pw==presets[j].w&&d.ph==presets[j].h&&std::abs(d.par-1)<1e-6)return j;
   return 0;
  }
  void visibleModes(HWND h){
   auto show=[&](int id,bool on){ShowWindow(GetDlgItem(h,id),on?SW_SHOW:SW_HIDE);};
-  show(IDC_OH,d.omode!=2);show(IDC_HLABEL,d.omode!=2);
+  show(IDC_OH,d.omode!=2);show(IDC_SPIN_OH,d.omode!=2);show(IDC_HLABEL,d.omode!=2);
   SetDlgItemTextW(h,IDC_OLABEL,d.omode==2?L"Total %:":d.omode==1?L"Each side:":L"Width:");
   SetDlgItemTextW(h,IDC_HLABEL,d.omode==1?L"Top/bottom:":L"Height:");
   SetDlgItemTextW(h,IDC_MODE_CAPTION,d.omode==0?L"Full image size":d.omode==1?L"Pixels per edge":L"Extra total size (%)");
@@ -156,7 +191,7 @@ public:
  }
  void updateFields(HWND h){
   writing=true;
-  put(h,IDC_PW,d.pw);put(h,IDC_PH,d.ph);put(h,IDC_PAR,d.par);put(h,IDC_FILM,optics.film);CheckDlgButton(h,IDC_OVERRIDE_FILM,cameraSettings.overrideFilm?BST_CHECKED:BST_UNCHECKED);EnableWindow(GetDlgItem(h,IDC_FILM),cameraSettings.overrideFilm!=0);
+  put(h,IDC_PW,d.pw);put(h,IDC_PH,d.ph);put(h,IDC_PAR,d.par);put(h,IDC_FILM,optics.film);CheckDlgButton(h,IDC_OVERRIDE_FILM,cameraSettings.overrideFilm?BST_CHECKED:BST_UNCHECKED);enableFilm(h);
   put(h,IDC_OW,d.omode==2?d.percent:d.omode==1?d.left:d.fullW);put(h,IDC_OH,d.omode==1?d.top:d.fullH);
   SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);
   CheckDlgButton(h,IDC_GUIDE,d.show?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_AUTO,automatic?BST_CHECKED:BST_UNCHECKED);
@@ -202,7 +237,7 @@ public:
   try{
    readFields(h);SetSaveRequiredFlag(TRUE);
    if(d.omode==0&&(lastEdit==IDC_PW||lastEdit==IDC_PH)){writing=true;put(h,IDC_OW,d.fullW);put(h,IDC_OH,d.fullH);writing=false;}
-   auto p=plan();int keep=lastEdit;if((lastEdit==IDC_RVALUE&&number(h,IDC_RVALUE)!=p.render.w)||(lastEdit==IDC_RHEIGHT&&number(h,IDC_RHEIGHT)!=p.render.h)||(lastEdit==IDC_RSCALE&&number(h,IDC_RSCALE)>100))keep=0;renderFields(h,keep);SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);lastEdit=0;
+   auto p=plan();renderFields(h);SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);lastEdit=0;
    if(copy){clipboard(h,nukeNodes(plan()));refresh(h);status(h,L"Nuke nodes copied");return;}
    if(IsEnabled()&&!cameraSettings.baked&&(force||automatic)){apply();status(h,L"Camera + render synced");}else{status(h,IsEnabled()?L"Live sync off":L"Modifier off");redrawGuide();}
    refresh(h);
@@ -210,7 +245,7 @@ public:
  }
  void changeMode(HWND h,int mode){
   if(mode==d.omode)return;KillTimer(h,kUpdateTimer);dirty=false;
-  try{readFields(h);auto p=plan();d.omode=mode;if(mode==1){d.left=d.right=(p.margin.left+p.margin.right+1)/2;d.top=d.bottom=(p.margin.top+p.margin.bottom+1)/2;}if(mode==2)d.percent=100.0*(double(p.expanded.w)/p.plate.w-1);lastEdit=0;updateFields(h);commitFields(h);}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
+  try{readFields(h);auto p=plan();d.omode=mode;if(mode==1){d.left=d.right=(p.margin.left+p.margin.right+1)/2;d.top=d.bottom=(p.margin.top+p.margin.bottom+1)/2;}if(mode==2)d.percent=100.0*(double(p.expanded.w)/p.plate.w-1);lastEdit=0;writing=true;configureOverscanSpinners(h);updateFields(h);commitFields(h);}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
  }
  void preset(HWND h){
   int j=int(SendDlgItemMessageW(h,IDC_PRESET,CB_GETCURSEL,0,0));if(j<=0||j>=int(sizeof(presets)/sizeof(presets[0])))return;
@@ -228,6 +263,17 @@ public:
   auto* ip=GetCOREInterface();
   if(uses(ip->GetRootNode(),c,this,false)!=1||uses(ip->GetRootNode(),c,this,true)!=1)throw std::runtime_error("Instanced camera unsupported");
   return c;
+ }
+ void setBaseOutput(HWND h){
+  if(auto* i7=GetCOREInterface7();i7&&i7->IsRenderActive())throw std::runtime_error("Render in progress");
+  auto p=plan();auto* ip=GetCOREInterface();commitRenderDialog();
+  if(!optics.outputApplied){
+   ip->SetRendPixelAspect(float(p.pixelAspect));ip->SetRendWidth(p.plate.w);ip->SetRendHeight(p.plate.h);
+   if(ip->GetRendWidth()!=p.plate.w||ip->GetRendHeight()!=p.plate.h){ip->SetRendHeight(p.plate.h);ip->SetRendWidth(p.plate.w);}
+   if(ip->GetRendWidth()!=p.plate.w||ip->GetRendHeight()!=p.plate.h||std::abs(ip->GetRendPixelAspect()-p.pixelAspect)>1e-5)throw std::runtime_error("Max output lock: check Render Setup");
+  }
+  d.oldW=p.plate.w;d.oldH=p.plate.h;d.oldPar=float(p.pixelAspect);
+  syncRenderDialog();snapshot();SetSaveRequiredFlag(TRUE);status(h,optics.outputApplied?L"Plate saved as base output":L"Plate set in Render Setup");
  }
  void setOutput(const Plan& p){
   auto* ip=GetCOREInterface();
@@ -298,7 +344,7 @@ public:
    else if(d.applied&&std::abs(c->GetFOV(ip->GetTime())-d.appliedFov)<1e-5){SuspendAnimate();AnimateOff();c->SetFOV(ip->GetTime(),d.oldFov);ResumeAnimate();}
    if(cameraSettings.filmApplied&&optics.oldFilm>0&&std::abs(ip->GetRendApertureWidth()-optics.appliedFilm)<1e-4)ip->SetRendApertureWidth(float(optics.oldFilm));
   }else{LocalCamera local(c);detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);}
-  if(optics.outputApplied&&ip->GetRendWidth()==d.appliedW&&ip->GetRendHeight()==d.appliedH){ip->SetRendWidth(d.oldW);ip->SetRendHeight(d.oldH);ip->SetRendPixelAspect(d.oldPar);}
+  if(optics.outputApplied&&ip->GetRendWidth()==d.appliedW&&ip->GetRendHeight()==d.appliedH){ip->SetRendPixelAspect(d.oldPar);ip->SetRendWidth(d.oldW);ip->SetRendHeight(d.oldH);if(ip->GetRendWidth()!=d.oldW||ip->GetRendHeight()!=d.oldH){ip->SetRendHeight(d.oldH);ip->SetRendWidth(d.oldW);}}
   cameraSettings.filmApplied=0;d.applied=0;optics.outputApplied=0;c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);syncRenderDialog();snapshot();redrawGuide();
  }
  void EnableMod() override{
@@ -318,7 +364,7 @@ public:
  }
  void bake(HWND h){
   if(!IsEnabled()||cameraSettings.baked)throw std::runtime_error("Enable modifier before baking");
-  if(MessageBoxW(h,L"Bake the expanded projection to native animation tracks for the current animation range? The modifier will turn off. Remove it before sharing the scene.",L"Bake camera",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
+  if(MessageBoxW(h,L"Bake camera keys, render output and film override (if enabled)? The modifier will turn off.",L"Bake All",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
   apply();auto* c=checkedCamera(selected());
   if(isStandard(c)){auto* g=dynamic_cast<GenCamera*>(c);auto* live=g?dynamic_cast<LiveFov*>(g->GetFOVControl()):nullptr;if(!live)throw std::runtime_error("Live FOV not installed");auto* baked=sampleTrack(live);if(!g->SetFOVControl(baked)){baked->DeleteThis();throw std::runtime_error("Camera rejected baked controller");}}
   else{LocalCamera local(c);for(auto slot:{local.fov,local.zoom,local.film})if(auto* live=slot.live()){auto* baked=sampleTrack(live);if(!slot.assign(baked)){baked->DeleteThis();throw std::runtime_error("Camera rejected baked track");}}}
@@ -349,7 +395,7 @@ public:
    m=reinterpret_cast<OverscanMod*>(lp);SetWindowLongPtrW(h,GWLP_USERDATA,lp);
    m->writing=true;
    for(const auto& p:presets)SendDlgItemMessageW(h,IDC_PRESET,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(p.name));
-   m->captureLayout(h);m->updateFields(h);try{m->refresh(h);}catch(...){}SetTimer(h,kPollTimer,300,nullptr);return TRUE;
+   m->configureSpinners(h);m->captureLayout(h);m->updateFields(h);try{m->refresh(h);}catch(...){}SetTimer(h,kPollTimer,300,nullptr);return TRUE;
   }
   if(!m)return FALSE;
   if(msg==WM_SIZE){m->layout(h);return FALSE;}
@@ -358,15 +404,18 @@ public:
   if(msg==WM_DESTROY){KillTimer(h,kPollTimer);KillTimer(h,kUpdateTimer);m->releaseKeys();return FALSE;}
   if(msg==WM_TIMER&&wp==kPollTimer){m->poll(h);return TRUE;}
   if(msg==WM_TIMER&&wp==kUpdateTimer){if(m->dirty)m->commitFields(h);else KillTimer(h,kUpdateTimer);return TRUE;}
-  if(msg!=WM_COMMAND||m->writing)return FALSE;
-  const int id=LOWORD(wp),code=HIWORD(wp);
-  const bool edit=id==IDC_PW||id==IDC_PH||id==IDC_PAR||id==IDC_OW||id==IDC_OH||id==IDC_L||id==IDC_R||id==IDC_T||id==IDC_B||id==IDC_RVALUE||id==IDC_RHEIGHT||id==IDC_RSCALE||id==IDC_FILM||id==IDC_CROP_LENS;
-  if(edit){
-   if(code==EN_SETFOCUS){if(AcceleratorsEnabled()){DisableAccelerators();m->accelOwned=true;}return TRUE;}
-   if(code==EN_KILLFOCUS){m->releaseKeys();if(m->dirty)m->commitFields(h);return TRUE;}
-   if(code==EN_CHANGE){m->lastEdit=id;m->dirty=true;SetTimer(h,kUpdateTimer,300,nullptr);return TRUE;}
-   return FALSE;
+  if(m->writing)return FALSE;
+  if(msg==WM_CUSTEDIT_ENTER&&isNumeric(LOWORD(wp))){
+   int id=LOWORD(wp);m->lastEdit=id;m->commitFields(h);selectNumber(h,id);return TRUE;
   }
+  if(msg==CC_SPINNER_CHANGE||msg==CC_SPINNER_BUTTONUP){
+   int index=LOWORD(wp)-IDC_SPIN_PW;if(index<0||index>=9)return FALSE;
+   if(msg==CC_SPINNER_CHANGE){m->lastEdit=editIds[index];m->commitFields(h);}
+   return TRUE;
+  }
+  if(msg!=WM_COMMAND)return FALSE;
+  const int id=LOWORD(wp),code=HIWORD(wp);
+  if(isNumeric(id))return FALSE; // Max's CustEdit owns keyboard accelerators and Enter.
   if(id==IDC_PRESET&&code==CBN_SELCHANGE){m->preset(h);return TRUE;}
   if(code!=BN_CLICKED)return FALSE;
   if(id>=IDC_MODE_FULL&&id<=IDC_MODE_PERCENT){m->changeMode(h,id-IDC_MODE_FULL);return TRUE;}
@@ -375,10 +424,11 @@ public:
   if(id==IDC_GUIDE){m->d.show=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_OVERRIDE_FILM){
    m->cameraSettings.overrideFilm=IsDlgButtonChecked(h,id)==BST_CHECKED;
-   if(m->cameraSettings.overrideFilm){try{auto* c=baseCamera(m->selected());int j=m->matchingPreset();m->optics.film=presets[j].film>0?presets[j].film:m->filmWidth(c,GetCOREInterface()->GetTime());}catch(...){}m->writing=true;put(h,IDC_FILM,m->optics.film);m->writing=false;}
-   EnableWindow(GetDlgItem(h,IDC_FILM),m->cameraSettings.overrideFilm!=0);m->commitFields(h);return TRUE;
+   if(m->cameraSettings.overrideFilm){try{auto* c=baseCamera(m->selected());int j=m->matchingPreset();m->optics.film=presets[j].film>0?presets[j].film:m->filmWidth(c,GetCOREInterface()->GetTime());}catch(...){}m->writing=true;m->put(h,IDC_FILM,m->optics.film);m->writing=false;}
+   m->enableFilm(h);m->commitFields(h);return TRUE;
   }
   if(id==IDC_AUTO){m->automatic=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);if(m->automatic)m->commitFields(h);else m->status(h,L"Live sync off");return TRUE;}
+  if(id==IDC_SET_BASE){try{m->setBaseOutput(h);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
   if(id==IDC_COPY){m->commitFields(h,false,true);return TRUE;}
   if(id==IDC_APPLY){try{m->bake(h);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
   return FALSE;
@@ -395,11 +445,11 @@ public:
  void EndEditParams(IObjParam* p,ULONG f,Animatable* next) override{if(about){p->DeleteRollupPage(about);about=nullptr;}if(panel){KillTimer(panel,kPollTimer);KillTimer(panel,kUpdateTimer);if(dirty){try{readFields(panel);SetSaveRequiredFlag(TRUE);}catch(...){}dirty=false;}p->DeleteRollupPage(panel);}releaseKeys();panel=nullptr;ip=nullptr;Modifier::EndEditParams(p,f,next);}
 
 };
-OverscanMod* findModifier(INode* n,const OverscanMod* wanted){if(!n)return nullptr;Object* o=n->GetObjectRef();while(o&&o->SuperClassID()==GEN_DERIVOB_CLASS_ID){auto* d=static_cast<IDerivedObject*>(o);for(int k=0;k<d->NumModifiers();k++){auto* m=d->GetModifier(k);if(m&&m->ClassID()==kClass&&(!wanted||m==wanted))return static_cast<OverscanMod*>(m);}o=d->GetObjRef();}return nullptr;}
+OverscanMod* findModifier(INode* n,const OverscanMod* wanted){if(!n)return nullptr;Object* o=n->GetObjectRef();while(o&&o->SuperClassID()==GEN_DERIVOB_CLASS_ID){auto* d=static_cast<IDerivedObject*>(o);for(int k=0;k<d->NumModifiers();k++){auto* m=d->GetModifier(k);if(m&&isOverscanClass(m->ClassID())&&(!wanted||m==wanted))return static_cast<OverscanMod*>(m);}o=d->GetObjRef();}return nullptr;}
 INode* ownerNode(INode* root,const OverscanMod* mod){if(!root)return nullptr;if(findModifier(root,mod))return root;for(int j=0;j<root->NumberOfChildren();++j)if(auto* n=ownerNode(root->GetChildNode(j),mod))return n;return nullptr;}
 void modNotification(void*,NotifyInfo* info){
  if(!info)return;auto* p=info->intcode==NOTIFY_PRE_MODIFIER_DELETED?GetNotifyParam<NOTIFY_PRE_MODIFIER_DELETED>(info):GetNotifyParam<NOTIFY_POST_MODIFIER_ADDED>(info);if(!p)return;
- if(!p->mod||p->mod->ClassID()!=kClass)return;auto* m=static_cast<OverscanMod*>(p->mod);
+ if(!p->mod||!isOverscanClass(p->mod->ClassID()))return;auto* m=static_cast<OverscanMod*>(p->mod);
  try{if(info->intcode==NOTIFY_PRE_MODIFIER_DELETED)m->restore(p->node,true);
  else if(info->intcode==NOTIFY_POST_MODIFIER_ADDED&&m->fresh&&m->IsEnabled()&&m->automatic){m->initDefaults();m->apply();}}catch(...){}
 }
@@ -444,12 +494,23 @@ public:
  }
 } guide;
 void redrawGuide(){auto* i=GetCOREInterface();if(i){i->NotifyViewportDisplayCallbackChanged(FALSE,&guide);i->RedrawViews(i->GetTime());}}
-class Desc final:public ClassDesc{public:int IsPublic() override{return 1;}void* Create(BOOL) override{return new OverscanMod;}const MCHAR* ClassName() override{return name;}const MCHAR* NonLocalizedClassName() override{return name;}SClass_ID SuperClassID() override{return OSM_CLASS_ID;}Class_ID ClassID() override{return kClass;}const MCHAR* Category() override{return L"VFX";}} desc;
+class Desc final:public ClassDesc{
+ bool vray;
+public:
+ explicit Desc(bool v=false):vray(v){}
+ int IsPublic() override{return 1;}
+ void* Create(BOOL) override{return new OverscanMod(vray);}
+ const MCHAR* ClassName() override{return vray?L"Overscan Modifier (V-Ray)":name;}
+ const MCHAR* NonLocalizedClassName() override{return ClassName();}
+ SClass_ID SuperClassID() override{return OSM_CLASS_ID;}
+ Class_ID ClassID() override{return vray?kVRayClass:kClass;}
+ const MCHAR* Category() override{return L"VFX";}
+} desc,vrayDesc(true);
 }
 BOOL WINAPI DllMain(HINSTANCE h,DWORD reason,LPVOID){if(reason==DLL_PROCESS_ATTACH){instance=h;DisableThreadLibraryCalls(h);}return TRUE;}
 extern "C" __declspec(dllexport) const MCHAR* LibDescription(){return name;}
-extern "C" __declspec(dllexport) int LibNumberClasses(){return 2;}
-extern "C" __declspec(dllexport) ClassDesc* LibClassDesc(int i){return i==0?static_cast<ClassDesc*>(&desc):i==1?static_cast<ClassDesc*>(&liveFovDesc):nullptr;}
+extern "C" __declspec(dllexport) int LibNumberClasses(){return 3;}
+extern "C" __declspec(dllexport) ClassDesc* LibClassDesc(int i){return i==0?static_cast<ClassDesc*>(&desc):i==1?static_cast<ClassDesc*>(&liveFovDesc):i==2?static_cast<ClassDesc*>(&vrayDesc):nullptr;}
 extern "C" __declspec(dllexport) ULONG LibVersion(){return VERSION_3DSMAX;}
 extern "C" __declspec(dllexport) int LibInitialize(){RegisterNotification(modNotification,nullptr,NOTIFY_PRE_MODIFIER_DELETED);RegisterNotification(modNotification,nullptr,NOTIFY_POST_MODIFIER_ADDED);GetCOREInterface()->RegisterViewportDisplayCallback(FALSE,&guide);return TRUE;}
 extern "C" __declspec(dllexport) int LibShutdown(){UnRegisterNotification(modNotification,nullptr,NOTIFY_PRE_MODIFIER_DELETED);UnRegisterNotification(modNotification,nullptr,NOTIFY_POST_MODIFIER_ADDED);GetCOREInterface()->UnRegisterViewportDisplayCallback(FALSE,&guide);return TRUE;}
