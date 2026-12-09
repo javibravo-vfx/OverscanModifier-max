@@ -52,7 +52,10 @@ struct Optics {
 struct CameraSettings {int version=1,overrideFilm=0,filmApplied=0,baked=0;};
 struct Preset {const wchar_t* name;int w,h;double film;};
 constexpr Preset presets[]={
- {L"Custom",0,0,0},{L"HD 1080p",1920,1080,0},{L"UHD 4K",3840,2160,0},{L"DCI 4K",4096,2160,0},
+ {L"Custom",0,0,0},{L"HD 1080p",1920,1080,0},{L"HD 720",1280,720,0},
+ {L"UHD 4K",3840,2160,0},{L"DCI 2K",2048,1080,0},{L"DCI 4K",4096,2160,0},
+ {L"2K Scope 2.39",2048,858,0},{L"Square 1:1",1080,1080,0},
+ {L"Vertical 9:16",1080,1920,0},{L"Social 4:5",1080,1350,0},
  {L"ARRI ALEXA 35 OG",4608,3164,27.99},{L"ARRI Mini LF OG",4448,3096,36.70},
  {L"ARRI ALEXA Mini OG",3424,2202,28.25},{L"ARRI Mini 3.2K",3200,1800,26.40},
  {L"Sony VENICE 6K FF",6048,4032,36.0},{L"Sony VENICE S35 4K",4096,2160,24.3},
@@ -73,6 +76,18 @@ public:
  Data d; Optics optics; CameraSettings cameraSettings; IObjParam* ip=nullptr; HWND panel=nullptr,about=nullptr;
  bool fresh=true, automatic=true, writing=false, accelOwned=false, dirty=false, syncing=false;
  int lastEdit=0, seenW=0, seenH=0; double seenPar=0, seenFilm=0, seenFov=0;
+ int pendingW=0,pendingH=0;double pendingPar=0;
+ bool pendingOutput=false;
+ static bool interactiveGuiBusy(){
+  GUITHREADINFO gui{};gui.cbSize=sizeof(gui);
+  if(GetGUIThreadInfo(GetCurrentThreadId(),&gui)&&(gui.flags&(GUI_INMOVESIZE|GUI_INMENUMODE|GUI_SYSTEMMENUMODE|GUI_POPUPMENUMODE)))return true;
+  return GetCapture()!=nullptr||(GetAsyncKeyState(VK_LBUTTON)&0x8000)||(GetAsyncKeyState(VK_RBUTTON)&0x8000)||(GetAsyncKeyState(VK_MBUTTON)&0x8000);
+ }
+ bool editingNumber(HWND h){
+  HWND focus=GetFocus();if(!focus)return false;
+  for(int id:editIds){HWND edit=GetDlgItem(h,id);if(focus==edit||IsChild(edit,focus))return true;}
+  return false;
+ }
  struct Child { HWND h; RECT rect; };
  std::vector<Child> children; int baseWidth=0;
  static constexpr UINT_PTR kUpdateTimer=1,kPollTimer=2;
@@ -87,7 +102,7 @@ public:
   }
   snapshot();
  }
- void snapshot(){auto* ip=GetCOREInterface();if(!ip)return;seenW=ip->GetRendWidth();seenH=ip->GetRendHeight();seenPar=ip->GetRendPixelAspect();try{if(auto* c=baseCamera(selected())){seenFilm=filmWidth(c,ip->GetTime());seenFov=c->GetFOV(ip->GetTime());}}catch(...){} }
+ void snapshot(){pendingOutput=false;auto* ip=GetCOREInterface();if(!ip)return;seenW=ip->GetRendWidth();seenH=ip->GetRendHeight();seenPar=ip->GetRendPixelAspect();try{if(auto* c=baseCamera(selected())){seenFilm=filmWidth(c,ip->GetTime());seenFov=kind(c)==CameraKind::Standard?c->GetFOV(ip->GetTime()):LocalCamera(c).projectionFov(ip->GetTime());}}catch(...){} }
  void commitRenderDialog(){if(auto* i7=GetCOREInterface7();i7&&i7->RenderDialogOpen())i7->CommitRenderDialogParameters();}
  void captureLayout(HWND h){
   children.clear(); RECT r{};GetClientRect(h,&r);baseWidth=r.right;
@@ -177,8 +192,9 @@ public:
   auto old=SelectObject(dc,p);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));SetBkMode(dc,TRANSPARENT);
   if(mode==0){SelectObject(dc,dash);Rectangle(dc,left,cy-icon/3,cx+icon/2,cy+icon/3+1);SelectObject(dc,gray);Rectangle(dc,cx-icon/4,cy-icon/5,cx+icon/4+1,cy+icon/5+1);}
   else if(mode==1){SelectObject(dc,gray);Rectangle(dc,cx-icon/4,cy-icon/4,cx+icon/4+1,cy+icon/4+1);SelectObject(dc,p);for(int sign:{-1,1}){int edge=cx+sign*(icon/2-1);MoveToEx(dc,cx+sign*(icon/4+1),cy,nullptr);LineTo(dc,edge,cy);MoveToEx(dc,edge-sign*2,cy-2,nullptr);LineTo(dc,edge,cy);LineTo(dc,edge-sign*2,cy+2);}}
-  else{SetTextColor(dc,cyan);RECT q{left,r.top,left+icon,r.bottom};DrawTextW(dc,L"%",1,&q,DT_CENTER|DT_VCENTER|DT_SINGLELINE);}
-  SetTextColor(dc,text);RECT tr{left+icon+3,r.top,r.right-1,r.bottom};DrawTextW(dc,title,-1,&tr,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+  else if(width>=icon+3+int(extent.cx)+4){SetTextColor(dc,cyan);RECT q{left,r.top,left+icon,r.bottom};DrawTextW(dc,L"%",1,&q,DT_CENTER|DT_VCENTER|DT_SINGLELINE);}
+  SetTextColor(dc,text);RECT tr{left+icon+3,r.top,r.right-1,r.bottom};
+  if(mode==2&&width<icon+3+int(extent.cx)+4){tr=r;DrawTextW(dc,title,-1,&tr,DT_CENTER|DT_VCENTER|DT_SINGLELINE);}else DrawTextW(dc,title,-1,&tr,DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
   SelectObject(dc,oldBrush);SelectObject(dc,old);DeleteObject(p);DeleteObject(gray);DeleteObject(dash);if(oldFont)SelectObject(dc,oldFont);
   if(b.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
  }
@@ -283,13 +299,16 @@ public:
   if(ip->GetRendWidth()!=p.render.w||ip->GetRendHeight()!=p.render.h){ip->SetRendHeight(p.render.h);ip->SetRendWidth(p.render.w);}
   d.appliedW=ip->GetRendWidth();d.appliedH=ip->GetRendHeight();d.appliedPar=ip->GetRendPixelAspect();
  }
- void apply(){
+ void apply(bool commitDialog=true){
   if(syncing||!IsEnabled()||cameraSettings.baked)return;
   if(auto* i7=GetCOREInterface7();i7&&i7->IsRenderActive())throw std::runtime_error("Render in progress");
   struct Guard{bool& b;Guard(bool& x):b(x){b=true;}~Guard(){b=false;}} guard(syncing);
   auto* ip=GetCOREInterface();auto p=plan();auto* n=selected();auto* c=checkedCamera(n);auto t=ip->GetTime();auto k=kind(c);
   if(!p.centered())throw std::runtime_error("Use equal margins on opposite edges");
-  commitRenderDialog();double gate=p.horizontalGateMultiplier();
+  if(commitDialog)commitRenderDialog();
+  const int beforeW=ip->GetRendWidth(),beforeH=ip->GetRendHeight();
+  const float beforePar=ip->GetRendPixelAspect(),beforeFilm=ip->GetRendApertureWidth();
+  double gate=p.horizontalGateMultiplier();
   if(!d.applied){d.oldFov=c->GetFOV(t);optics.oldFilm=filmWidth(c,t);}
   if(k==CameraKind::Standard){
    auto* g=dynamic_cast<GenCamera*>(c);if(!g)throw std::runtime_error("Camera FOV controller unavailable");
@@ -332,7 +351,10 @@ public:
   d.applied=1;optics.appliedGate=gate;
   setOutput(p);c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);d.appliedFov=c->GetFOV(t);
   auto b=p.plateInRender;d.gx0=b.x0/p.render.w;d.gy0=b.y0/p.render.h;d.gx1=b.x1/p.render.w;d.gy1=b.y1/p.render.h;
-  syncRenderDialog();snapshot();safeFrame(n);redrawGuide();
+  // Only ask Max to repaint Render Setup when we actually changed a global setting.
+  if(beforeW!=ip->GetRendWidth()||beforeH!=ip->GetRendHeight()||
+     std::abs(beforePar-ip->GetRendPixelAspect())>1e-6||std::abs(beforeFilm-ip->GetRendApertureWidth())>1e-5)syncRenderDialog();
+  snapshot();safeFrame(n);redrawGuide();
   if(d.appliedW!=p.render.w||d.appliedH!=p.render.h||std::abs(d.appliedPar-p.pixelAspect)>1e-5)throw std::runtime_error("Max output lock: check Render Setup");
  }
  void restore(INode* n=nullptr,bool detach=true){
@@ -372,21 +394,33 @@ public:
  }
  void poll(HWND h){
   if(!ip||dirty||syncing||writing)return;
-  if(!automatic||!IsEnabled()){try{refresh(h);}catch(...){}return;}
+  // No forced CommitRenderDialogParameters in the timer: it flushes renderer UI
+  // and interrupts the native move/resize loop even when nothing has changed.
+  if(interactiveGuiBusy()||editingNumber(h)){pendingOutput=false;return;}
   if(auto* i7=GetCOREInterface7();i7&&i7->IsRenderActive())return;
   try{
-   auto* n=selected();commitRenderDialog();
-   int w=ip->GetRendWidth(),height=ip->GetRendHeight();double par=ip->GetRendPixelAspect(),film=filmWidth(baseCamera(n),ip->GetTime());
-   const bool changed=w!=seenW||height!=seenH||std::abs(par-seenPar)>1e-6;
-   const bool filmChanged=std::abs(film-seenFilm)>1e-4;
-   auto* c=baseCamera(n);
-   if(changed){d.rmode=3;d.renderValue=w;optics.exactHeight=height;d.par=par;clampRender();}
-   if(filmChanged&&!cameraSettings.overrideFilm){seenFilm=film;refresh(h);if(!changed)return;}
-   if(!changed){refresh(h);return;}
-   snapshot();lastEdit=0;updateFields(h);
-   // Reapply optics for exact output size (extra space becomes centered padding).
-   try{apply();status(h,L"Synced from Max");}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
-   refresh(h);SetSaveRequiredFlag(TRUE);redrawGuide();
+   const bool live=automatic&&IsEnabled()&&!cameraSettings.baked;
+   const int w=ip->GetRendWidth(),height=ip->GetRendHeight();const double par=ip->GetRendPixelAspect();
+   const bool changed=live&&(w!=seenW||height!=seenH||std::abs(par-seenPar)>1e-6);
+   if(changed){
+    // Wait for two consecutive identical reads: don't rewrite a partially edited
+    // output size or an intermediate value when both dimensions are changing.
+    if(!pendingOutput||w!=pendingW||height!=pendingH||std::abs(par-pendingPar)>1e-6){
+     pendingW=w;pendingH=height;pendingPar=par;pendingOutput=true;return;
+    }
+    pendingOutput=false;
+    d.rmode=3;d.renderValue=w;optics.exactHeight=height;d.par=par;clampRender();
+    lastEdit=0;updateFields(h);
+    try{apply(false);status(h,L"Synced from Max");}catch(const std::exception& e){snapshot();status(h,wide(e.what()).c_str());}
+    refresh(h);SetSaveRequiredFlag(TRUE);return;
+   }
+   pendingOutput=false;
+   // The original camera animation is evaluated by its own live controller,
+   // independent of the UI. Update labels only when optics actually change.
+   auto* c=baseCamera(selected());if(!c)return;
+   auto t=ip->GetTime();double film=filmWidth(c,t);
+   double fov=kind(c)==CameraKind::Standard?c->GetFOV(t):LocalCamera(c).projectionFov(t);
+   if(std::abs(film-seenFilm)>1e-4||std::abs(fov-seenFov)>1e-7){seenFilm=film;seenFov=fov;refresh(h);}
   }catch(...){snapshot();}
  }
  static INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM wp,LPARAM lp){
@@ -395,7 +429,7 @@ public:
    m=reinterpret_cast<OverscanMod*>(lp);SetWindowLongPtrW(h,GWLP_USERDATA,lp);
    m->writing=true;
    for(const auto& p:presets)SendDlgItemMessageW(h,IDC_PRESET,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(p.name));
-   m->configureSpinners(h);m->captureLayout(h);m->updateFields(h);try{m->refresh(h);}catch(...){}SetTimer(h,kPollTimer,300,nullptr);return TRUE;
+   m->configureSpinners(h);m->captureLayout(h);m->updateFields(h);try{m->refresh(h);}catch(...){}SetTimer(h,kPollTimer,500,nullptr);return TRUE;
   }
   if(!m)return FALSE;
   if(msg==WM_SIZE){m->layout(h);return FALSE;}
@@ -486,7 +520,7 @@ public:
    int flags=m->optics.labelFlags;
    if(flags&1){gw->SetTextPointSize(12);gw->SetTextWeight(400);gw->setColor(TEXT_COLOR,0.96f,0.96f,0.96f);SIZE extent{};gw->getTextExtents(render.c_str(),&extent);label(render,x+w/2.0,y+extent.cy+5,1,false);}
    gw->SetTextPointSize(11);gw->SetTextWeight(400);
-   if(flags&2){gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);SIZE extent{};gw->getTextExtents(full.c_str(),&extent);label(full,x+w-6,y+h-extent.cy-5,2,false);}
+   if(flags&2){gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);const auto edge=point(0.998,0.002);constexpr int inset=6;label(full,edge.x-inset,edge.y-inset,2,false);}
    if(flags&4){gw->setColor(TEXT_COLOR,0.25f,0.82f,0.93f);auto inner=point(b.x0/p.render.w,b.y1/p.render.h);SIZE extent{};gw->getTextExtents(plate.c_str(),&extent);label(plate,inner.x+6,inner.y+extent.cy+6,0,false);}
    gw->SetTextPointSize(originalSize);gw->SetTextWeight(originalWeight);
    gw->setRndLimits(old);

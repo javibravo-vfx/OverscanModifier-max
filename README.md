@@ -89,3 +89,10 @@ References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027
 - Plate → Set as base output records the Plate resolution and pixel aspect for restoration when disabling the modifier. If the modifier is off, it writes the base directly to Render Setup. The active overscan render stays expanded.
 - Separate Bake All section: camera animation tracks, output resolution/pixel aspect and active film-width override remain baked; remove the disabled modifier to share.
 - Added a second native modifier descriptor, **Overscan Modifier (V-Ray)**, with exact input class discovery from the installed V-Ray camera instead of the generic input filter. The original class ID remains compatible with existing scenes. V-Ray modifier-list visibility and renderer projection still need runtime verification.
+
+### Alpha 0.1.7
+- Added standard plate presets: HD 720, DCI 2K, 2K Scope 2.39, Square 1:1, Vertical 9:16 and Social 4:5. Existing HD, UHD, DCI 4K and camera presets remain.
+- Renamed the Plate button to **Set in Render Setup**; while overscan is applied it saves the base format for restoration, rather than replacing the active expanded render.
+- Compact native numeric edits and aligned spinners; Percent button adapts to narrow panels.
+- Overscan viewport label uses the same 6-pixel inset from the right and bottom frame edges.
+- Live Sync still applies edits and accepts changes from Max. The idle timer reads committed settings without forcing Render Setup commits, defers while the UI is being interacted with, accepts stable external resolutions only, and refreshes optics only when values change. Explicit modifier edits still sync immediately. When Live Sync is off, the last applied projection remains active (including original animation); new edits are not automatically applied.
