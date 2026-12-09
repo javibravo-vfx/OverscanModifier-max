@@ -45,10 +45,12 @@ Slot findSlot(CameraObject* c,std::initializer_list<const wchar_t*> names,bool b
 }
 struct LocalCamera{
  CameraObject* camera;CameraKind type;
- Slot film,fov,zoom,specify;
+ Slot film,fov,zoom,specify,focal;
  LocalCamera(CameraObject* c):camera(c),type(kind(c)){
   if(type!=CameraKind::Physical&&type!=CameraKind::VRay)return;
   film=findSlot(c,{L"film_width_mm",L"film_width",L"film_gate",L"film_gate_mm",L"sensor_width",L"sensor_width_mm"});
+  // Physical and V-Ray expose their nominal lens directly in millimeters.
+  focal=findSlot(c,{L"focal_length_mm",L"focal_length"});
   fov=findSlot(c,{L"fov",L"field_of_view"});
   zoom=findSlot(c,{L"zoom_factor",L"zoom"});
   specify=findSlot(c,{L"specify_fov",L"use_fov",L"specify_field_of_view"},true);
@@ -65,6 +67,11 @@ struct LocalCamera{
   }}
   return camera->GetFOV(t);
  }
+ double nominalLensMM(TimeValue t)const{
+  if(!focal)return 0;double mm=focal.value(t);return std::isfinite(mm)&&mm>0?mm:0;
+ }
+ double originalZoom(TimeValue t)const{return zoom?zoom.original(t):0;}
+ double currentZoom(TimeValue t)const{return zoom?zoom.value(t):0;}
  double originalFilmMM(TimeValue t)const{
   double current=filmMM(t);if(film&&film.live()){auto raw=film.value(t);if(raw>0)return current*film.original(t)/raw;}return current;
  }

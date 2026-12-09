@@ -68,7 +68,7 @@ public:
  const bool vrayVariant;
  Data d; Optics optics; CameraSettings cameraSettings; IObjParam* ip=nullptr; HWND panel=nullptr,about=nullptr;
  bool fresh=true, syncFromRenderSetup=true, writing=false, accelOwned=false, dirty=false, syncing=false;
- int lastEdit=0, seenW=0, seenH=0; double seenPar=0, seenFilm=0, seenFov=0;
+ int lastEdit=0, seenW=0, seenH=0; double seenPar=0, seenFilm=0, seenFov=0, seenLens=0, seenZoom=0, seenOriginalZoom=0;
  int pendingW=0,pendingH=0;double pendingPar=0;
  bool pendingOutput=false;
  static bool interactiveGuiBusy(){
@@ -95,7 +95,7 @@ public:
   }
   snapshot();
  }
- void snapshot(){pendingOutput=false;auto* ip=GetCOREInterface();if(!ip)return;seenW=ip->GetRendWidth();seenH=ip->GetRendHeight();seenPar=ip->GetRendPixelAspect();try{if(auto* c=baseCamera(selected())){seenFilm=filmWidth(c,ip->GetTime());seenFov=kind(c)==CameraKind::Standard?c->GetFOV(ip->GetTime()):LocalCamera(c).projectionFov(ip->GetTime());}}catch(...){} }
+ void snapshot(){pendingOutput=false;auto* ip=GetCOREInterface();if(!ip)return;seenW=ip->GetRendWidth();seenH=ip->GetRendHeight();seenPar=ip->GetRendPixelAspect();try{if(auto* c=baseCamera(selected())){seenFilm=filmWidth(c,ip->GetTime());auto t=ip->GetTime();LocalCamera local(c);seenFov=kind(c)==CameraKind::Standard?c->GetFOV(t):local.projectionFov(t);seenLens=local.nominalLensMM(t);seenZoom=local.currentZoom(t);seenOriginalZoom=local.originalZoom(t);}}catch(...){} }
  void commitRenderDialog(){if(auto* i7=GetCOREInterface7();i7&&i7->RenderDialogOpen())i7->CommitRenderDialogParameters();}
  void captureLayout(HWND h){
   children.clear(); RECT r{};GetClientRect(h,&r);baseWidth=r.right;
@@ -225,6 +225,7 @@ public:
   }catch(...){d=old;optics=previous;throw;}
  }
  static std::wstring mm(double v){std::wostringstream o;o.imbue(std::locale::classic());o<<std::fixed<<std::setprecision(2)<<v<<L" mm";return o.str();}
+ static std::wstring zoomText(double v){if(!std::isfinite(v)||v<=0)return L"-";std::wostringstream o;o.imbue(std::locale::classic());o<<std::fixed<<std::setprecision(4)<<v<<L"x";return o.str();}
  double filmWidth(CameraObject* c,TimeValue t){auto k=kind(c);if(k==CameraKind::Standard)return GetCOREInterface()->GetRendApertureWidth();if(k==CameraKind::Unknown)throw std::runtime_error("Unsupported camera");return LocalCamera(c).filmMM(t);}
  double originalFilm(CameraObject* c,TimeValue t){if(kind(c)==CameraKind::Standard){if(cameraSettings.filmApplied&&optics.oldFilm>0)return optics.oldFilm;return filmWidth(c,t);}return LocalCamera(c).originalFilmMM(t);}
  void refresh(HWND h){
@@ -234,13 +235,17 @@ public:
    SetDlgItemTextW(h,IDC_CAMERA_TYPE,kindName(k));double film=filmWidth(c,t),origFilm=originalFilm(c,t);
    SetDlgItemTextW(h,IDC_CURRENT_FILM,mm(film).c_str());
    if(!cameraSettings.overrideFilm){bool old=writing;writing=true;put(h,IDC_FILM,film);writing=old;}
-   double f=k==CameraKind::Standard?c->GetFOV(t):LocalCamera(c).projectionFov(t);
+   LocalCamera local(c);double f=k==CameraKind::Standard?c->GetFOV(t):local.projectionFov(t);
    if(k==CameraKind::Standard){if(auto* g=dynamic_cast<GenCamera*>(c))if(auto* l=dynamic_cast<LiveFov*>(g->GetFOVControl())){Interval v=FOREVER;f=l->original(t,v);}}
    else if(d.applied&&optics.appliedGate>0)f=2*std::atan(std::tan(f/2)/optics.appliedGate);
-   SetDlgItemTextW(h,IDC_ORIGINAL_LENS,mm(focalFromFov(origFilm,f)).c_str());
+   double nominal=local.nominalLensMM(t);
+   SetDlgItemTextW(h,IDC_ORIG_LENS_LABEL,k!=CameraKind::Standard&&nominal<=0?L"Original equiv.":L"Original lens:");
+   SetDlgItemTextW(h,IDC_ORIGINAL_LENS,mm(nominal>0?nominal:focalFromFov(origFilm,f)).c_str());
+   SetDlgItemTextW(h,IDC_ORIGINAL_ZOOM,zoomText(local.originalZoom(t)).c_str());
+   SetDlgItemTextW(h,IDC_EXTENDED_ZOOM,IsEnabled()&&!cameraSettings.baked&&d.applied?zoomText(local.currentZoom(t)).c_str():L"-");
    double targetFilm=cameraSettings.overrideFilm?optics.film:origFilm;
    SetDlgItemTextW(h,IDC_EXTENDED_LENS,IsEnabled()&&!cameraSettings.baked?mm(expandedFocal(focalFromFov(targetFilm,f),p)).c_str():L"-");
-  }catch(...){SetDlgItemTextW(h,IDC_CURRENT_FILM,L"-");SetDlgItemTextW(h,IDC_ORIGINAL_LENS,L"-");SetDlgItemTextW(h,IDC_EXTENDED_LENS,L"-");}
+  }catch(...){SetDlgItemTextW(h,IDC_CURRENT_FILM,L"-");SetDlgItemTextW(h,IDC_ORIGINAL_LENS,L"-");SetDlgItemTextW(h,IDC_EXTENDED_LENS,L"-");SetDlgItemTextW(h,IDC_ORIGINAL_ZOOM,L"-");SetDlgItemTextW(h,IDC_EXTENDED_ZOOM,L"-");}
  }
  void commitFields(HWND h,bool copy=false){
   KillTimer(h,kUpdateTimer);dirty=false;
@@ -413,8 +418,9 @@ public:
    // independent of the UI. Update labels only when optics actually change.
    auto* c=baseCamera(selected());if(!c)return;
    auto t=ip->GetTime();double film=filmWidth(c,t);
-   double fov=kind(c)==CameraKind::Standard?c->GetFOV(t):LocalCamera(c).projectionFov(t);
-   if(std::abs(film-seenFilm)>1e-4||std::abs(fov-seenFov)>1e-7){seenFilm=film;seenFov=fov;refresh(h);}
+   LocalCamera local(c);double fov=kind(c)==CameraKind::Standard?c->GetFOV(t):local.projectionFov(t);
+   double lens=local.nominalLensMM(t),zoom=local.currentZoom(t),originalZoom=local.originalZoom(t);
+   if(std::abs(film-seenFilm)>1e-4||std::abs(fov-seenFov)>1e-7||std::abs(lens-seenLens)>1e-5||std::abs(zoom-seenZoom)>1e-6||std::abs(originalZoom-seenOriginalZoom)>1e-6){seenFilm=film;seenFov=fov;seenLens=lens;seenZoom=zoom;seenOriginalZoom=originalZoom;refresh(h);}
   }catch(...){snapshot();}
  }
  static INT_PTR CALLBACK dialog(HWND h,UINT msg,WPARAM wp,LPARAM lp){
@@ -469,7 +475,7 @@ public:
   if(LOWORD(wp)==IDC_PLUGIN_UPDATE){try{updater::launch(h,instance);}catch(const std::exception& e){if(m&&m->panel)m->status(m->panel,wide(e.what()).c_str());}return TRUE;}
   return FALSE;
  }
- void BeginEditParams(IObjParam* p,ULONG f,Animatable* prev) override{Modifier::BeginEditParams(p,f,prev);ip=p;initDefaults();panel=p->AddRollupPage(instance,MAKEINTRESOURCEW(IDD_OVERSCAN),dialog,name,reinterpret_cast<LPARAM>(this));about=p->AddRollupPage(instance,MAKEINTRESOURCEW(IDD_ABOUT),aboutDialog,L"About",reinterpret_cast<LPARAM>(this),APPENDROLL_CLOSED);if(IsEnabled()&&!cameraSettings.baked){try{if(!d.applied||!optics.outputApplied){apply();refresh(panel);status(panel,L"Camera + render synced");}else{seenW=d.appliedW;seenH=d.appliedH;seenPar=d.appliedPar;}}catch(const std::exception& e){status(panel,wide(e.what()).c_str());}}redrawGuide();}
+ void BeginEditParams(IObjParam* p,ULONG f,Animatable* prev) override{Modifier::BeginEditParams(p,f,prev);ip=p;initDefaults();int dialogId=IDD_OVERSCAN;try{auto k=kind(baseCamera(selected()));if(k==CameraKind::Physical||k==CameraKind::VRay)dialogId=IDD_OVERSCAN_LOCAL;}catch(...){}panel=p->AddRollupPage(instance,MAKEINTRESOURCEW(dialogId),dialog,name,reinterpret_cast<LPARAM>(this));about=p->AddRollupPage(instance,MAKEINTRESOURCEW(IDD_ABOUT),aboutDialog,L"About",reinterpret_cast<LPARAM>(this),APPENDROLL_CLOSED);if(IsEnabled()&&!cameraSettings.baked){try{if(!d.applied||!optics.outputApplied){apply();refresh(panel);status(panel,L"Camera + render synced");}else{seenW=d.appliedW;seenH=d.appliedH;seenPar=d.appliedPar;}}catch(const std::exception& e){status(panel,wide(e.what()).c_str());}}redrawGuide();}
  void EndEditParams(IObjParam* p,ULONG f,Animatable* next) override{if(about){p->DeleteRollupPage(about);about=nullptr;}if(panel){KillTimer(panel,kPollTimer);KillTimer(panel,kUpdateTimer);if(dirty){try{readFields(panel);SetSaveRequiredFlag(TRUE);}catch(...){}dirty=false;}p->DeleteRollupPage(panel);}releaseKeys();panel=nullptr;ip=nullptr;Modifier::EndEditParams(p,f,next);}
 
 };
@@ -526,9 +532,9 @@ class Desc final:public ClassDesc{
  bool vray;
 public:
  explicit Desc(bool v=false):vray(v){}
- int IsPublic() override{return 1;}
+ int IsPublic() override{return vray?1:0;} // Keep legacy class ID registered for existing scenes.
  void* Create(BOOL) override{return new OverscanMod(vray);}
- const MCHAR* ClassName() override{return vray?L"Overscan Modifier (V-Ray)":name;}
+ const MCHAR* ClassName() override{return vray?name:L"Overscan Modifier (Legacy)";}
  const MCHAR* NonLocalizedClassName() override{return ClassName();}
  SClass_ID SuperClassID() override{return OSM_CLASS_ID;}
  Class_ID ClassID() override{return vray?kVRayClass:kClass;}
@@ -548,7 +554,7 @@ class AddCameraUtility final:public UtilityObj{
   if(uses(ip->GetRootNode(),c,nullptr,false)!=1){status(L"Instanced cameras unsupported.");return TRUE;}
   if(findModifier(n)){status(L"Overscan already in stack.");return TRUE;}
   if(ip->IsRenderActive()){status(L"Render in progress.");return TRUE;}
-  for(bool variant:{k==CameraKind::VRay,k!=CameraKind::VRay}){
+  for(bool variant:{true,false}){
    auto* m=new OverscanMod(variant);
    if(!ip->IsValidModifier(*n,*m)){m->DeleteThis();continue;}
    m->SetAFlag(A_LOCK_TARGET);
