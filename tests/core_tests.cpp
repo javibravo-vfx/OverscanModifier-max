@@ -12,6 +12,18 @@ int main(){Input i;auto p=calculate(i);check(p.render==Size{1990,1130},"half ren
  near(fovFromFocal(36,expandedFocal(40,p)),expandHorizontalFov(fovFromFocal(36,40),p));
  i.mode=RenderMode::Percent;i.value=100;p=calculate(i);check(p.render==Size{4224,2376},"100% includes full overscan");
  i.value=50;p=calculate(i);check(p.render==Size{2112,1188},"50% compensates expanded output");
+ // Regression: UHD, 20% total overscan, 50% render (reported Nuke screenshot).
+ i={{3840,2160},fromPercent({3840,2160},20),RenderMode::Percent,50,1};p=calculate(i);
+ check(p.expanded==Size{4608,2592}&&p.render==Size{2304,1296},"UHD overscan example");
+ near(p.inverse,2);near(p.shiftX,-384);near(p.shiftY,-216);
+ near(p.bbox.x0,-384);near(p.bbox.y0,-216);near(p.bbox.x1,4224);near(p.bbox.y1,2376);
+ near(p.bbox.x1-p.bbox.x0,4608);near(p.bbox.y1-p.bbox.y0,2592);
+ const auto nk=nukeNodes(p);
+ check(nk.find("scale 2\n translate {-384 -216}")!=std::string::npos,"Nuke inverse transform");
+ check(nk.find("box_width 3840\n box_height 2160")!=std::string::npos,"Nuke plate format");
+ check(nk.find("resize none\n center false\n pbb true")!=std::string::npos,"Preserve overscan pixels");
+ check(nk.find("box {-384 -216 4224 2376}\n reformat false\n intersect false\n crop false\n softness 0")!=std::string::npos,"Exact Nuke bbox without black border");
+ check(nk.find("name CG_To_Plate\n xpos 0\n ypos 0")!=std::string::npos&&nk.find("name Plate_Format\n xpos 0\n ypos 90")!=std::string::npos&&nk.find("name Overscan_BBox\n xpos 0\n ypos 180")!=std::string::npos,"Separated Nuke node positions");
  i.mode=RenderMode::Exact;i.value=2000;i.exactHeight=1300;p=calculate(i);check(p.render==Size{2000,1300},"exact external size");near(p.plateInRender.x0*p.inverse+p.shiftX,0);near(p.plateInRender.y0*p.inverse+p.shiftY,0);
  std::mt19937 gen(2027);for(int n=0;n<10000;n++){i.plate={int(gen()%4000+100),int(gen()%3000+100)};i.margin={int(gen()%150),int(gen()%150),int(gen()%150),int(gen()%150)};i.mode=n%3==0?RenderMode::Exact:n%3==1?RenderMode::Width:RenderMode::Height;i.value=1+gen()%(i.mode==RenderMode::Height?i.plate.h:i.plate.w);i.exactHeight=1+gen()%i.plate.h;p=calculate(i);auto b=p.plateInRender;near(b.x0*p.inverse+p.shiftX,0);near(b.y0*p.inverse+p.shiftY,0);near(b.x1*p.inverse+p.shiftX,i.plate.w);near(b.y1*p.inverse+p.shiftY,i.plate.h);check(p.shiftX<=p.bbox.x0+1e-8&&p.shiftY<=p.bbox.y0+1e-8,"coverage min");check(p.render.w*p.inverse+p.shiftX>=p.bbox.x1-1e-8&&p.render.h*p.inverse+p.shiftY>=p.bbox.y1-1e-8,"coverage max");double srcFilm=18+gen()%36,dstFilm=18+gen()%36,g=p.horizontalGateMultiplier(),zoom=projectionZoomMultiplier(srcFilm,dstFilm,g);near((dstFilm/(40*zoom))/(srcFilm/40),g);double a=.8,bf=expandHorizontalFov(a,p);near(std::tan(bf/2)/std::tan(a/2),p.horizontalGateMultiplier());near(fovFromFocal(36,expandedFocal(focalFromFov(36,a),p)),bf);}
  try{i.mode=RenderMode::Percent;i.value=101;calculate(i);throw 0;}catch(const std::invalid_argument&){}

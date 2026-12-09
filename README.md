@@ -106,3 +106,8 @@ References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027
 - The V-Ray-compatible modifier descriptor (confirmed visible on V-Ray and Standard cameras) is now the sole public **Overscan Modifier** entry. The previous generic descriptor remains registered as a hidden legacy class so earlier scenes can load; both class IDs, storage format and controller ID are unchanged.
 - Physical and V-Ray cameras show the nominal focal length directly from the native focal-length parameter instead of reconstructing it from the FOV. Original zoom is read from the unmodified source controller; Overscan zoom shows the actual compensated camera zoom. Overscan lens remains a projection-equivalent focal length, not a write to the native lens. If a nominal parameter is unavailable, the original value is explicitly labelled as equivalent. Standard cameras retain the compact original optics panel.
 - No changes to the working overscan projection compensation; the added read-only labels refresh with camera animation and optics edits.
+
+### Alpha 0.1.10
+- Nuke clipboard nodes now include explicit vertically staggered positions (90 graph units apart).
+- The final Crop explicitly disables black outside (`crop false`) and softness, preventing the one-pixel black border on each edge from inflating the bounding box. Plate format remains unchanged, with preserve bounding box enabled in Reformat.
+- Regression: UHD 3840×2160, 20% overscan, render 2304×1296 at 50%; expected inverse scale 2, translation (-384,-216), display format 3840×2160, bbox (-384,-216,4224,2376), size 4608×2592. Use Viewer > Show Overscan to see pixels outside the plate. Actual Nuke evaluation should be verified in an installed Nuke session.
