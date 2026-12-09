@@ -129,6 +129,21 @@ public:
    SetSaveRequiredFlag(TRUE);
   }
  }
+ // Render Setup already shows exactly this camera's render (it is active, or another
+ // camera uses identical values).
+ bool outputMatches(){try{auto p=plan();auto* i=GetCOREInterface();return i->GetRendWidth()==p.render.w&&i->GetRendHeight()==p.render.h&&std::abs(i->GetRendPixelAspect()-p.pixelAspect)<1e-6;}catch(...){return true;}}
+ void updateSceneControls(HWND h){
+  if(!h)return;
+  const bool canActivate=IsEnabled()&&!cameraSettings.baked&&!outputMatches();
+  HWND b=GetDlgItem(h,IDC_MAKE_ACTIVE);if(b&&(IsWindowEnabled(b)!=FALSE)!=canActivate)EnableWindow(b,canActivate);
+  const bool shared=sceneMods().size()>1;
+  if(shared!=plateShared||!plateCaptionSet){plateShared=shared;plateCaptionSet=true;SetDlgItemTextW(h,IDC_PLATE_GROUP,shared?L"Plate (all cameras)":L"Plate");}
+ }
+ bool plateShared=false,plateCaptionSet=false;
+ void makeActive(HWND h){
+  if(!IsEnabled()||cameraSettings.baked)throw std::runtime_error("Turn the modifier on first");
+  apply(true,true);refresh(h);status(h,L"Active output");
+ }
  void commitRenderDialog(){if(auto* i7=GetCOREInterface7();i7&&i7->RenderDialogOpen())i7->CommitRenderDialogParameters();}
  void captureLayout(HWND h){
   children.clear(); RECT r{};GetClientRect(h,&r);baseWidth=r.right;
@@ -262,7 +277,7 @@ public:
  double filmWidth(CameraObject* c,TimeValue t){auto k=kind(c);if(k==CameraKind::Standard)return GetCOREInterface()->GetRendApertureWidth();if(k==CameraKind::Unknown)throw std::runtime_error("Unsupported camera");return LocalCamera(c).filmMM(t);}
  double originalFilm(CameraObject* c,TimeValue t){if(kind(c)==CameraKind::Standard){if(cameraSettings.filmApplied&&optics.oldFilm>0)return optics.oldFilm;return filmWidth(c,t);}return LocalCamera(c).originalFilmMM(t);}
  void refresh(HWND h){
-  if(!h)return;auto p=plan();std::wostringstream s;s<<L"Full: "<<p.expanded.w<<L" x "<<p.expanded.h;SetDlgItemTextW(h,IDC_RESULT,s.str().c_str());
+  if(!h)return;updateSceneControls(h);auto p=plan();std::wostringstream s;s<<L"Full: "<<p.expanded.w<<L" x "<<p.expanded.h;SetDlgItemTextW(h,IDC_RESULT,s.str().c_str());
   try{
    auto* i=GetCOREInterface();auto* c=baseCamera(selected());auto t=i->GetTime();auto k=kind(c);
    SetDlgItemTextW(h,IDC_CAMERA_TYPE,kindName(k));double film=filmWidth(c,t),origFilm=originalFilm(c,t);
@@ -455,6 +470,7 @@ public:
   // and interrupts the native move/resize loop even when nothing has changed.
   if(interactiveGuiBusy()||editingNumber(h)){pendingOutput=false;return;}
   if(auto* i7=GetCOREInterface7();i7&&i7->IsRenderActive())return;
+  updateSceneControls(h);
   try{
    // Only the camera that currently drives Render Setup listens to it. Others keep
    // their own render settings, and changes written by any Overscan modifier
@@ -526,6 +542,7 @@ public:
    m->enableFilm(h);m->commitFields(h);return TRUE;
   }
   if(id==IDC_AUTO){m->syncFromRenderSetup=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);m->pendingOutput=false;m->status(h,m->syncFromRenderSetup?L"Render Setup sync on":L"Render Setup sync off");return TRUE;}
+  if(id==IDC_MAKE_ACTIVE){try{m->makeActive(h);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}m->updateSceneControls(h);return TRUE;}
   if(id==IDC_SET_BASE){try{m->setBaseOutput(h);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
   if(id==IDC_COPY){m->commitFields(h,true);return TRUE;}
   if(id==IDC_APPLY){try{m->bake(h);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
@@ -566,7 +583,10 @@ public:
    auto* n=v->GetViewCamera();auto* m=findModifier(n);if(!m||!m->IsEnabled()||!m->d.show)return;
    auto* ip=GetCOREInterface();auto* camera=baseCamera(n);if(!camera)return;
    auto p=m->plan();auto& d=m->d;
-   bool applied=d.applied&&ip->GetRendWidth()==p.render.w&&ip->GetRendHeight()==p.render.h&&d.appliedW==p.render.w&&d.appliedH==p.render.h&&std::abs(ip->GetRendPixelAspect()-p.pixelAspect)<1e-6;
+   const bool outputMatches=ip->GetRendWidth()==p.render.w&&ip->GetRendHeight()==p.render.h&&std::abs(ip->GetRendPixelAspect()-p.pixelAspect)<1e-6;
+   // Lens is compensated but Render Setup holds another camera's output.
+   const bool inactive=d.applied&&!m->cameraSettings.baked&&!outputMatches;
+   bool applied=d.applied&&outputMatches&&d.appliedW==p.render.w&&d.appliedH==p.render.h;
    auto* gw=v->getGW();if(!gw)return;RECT q{};GetClientRect(v->GetHWnd(),&q);if(q.right<10||q.bottom<10)return;
    double a=double(p.render.w)*p.pixelAspect/p.render.h;
    double w=std::min(double(q.right),q.bottom*a),h=w/a,x=(q.right-w)/2,y=(q.bottom-h)/2;
@@ -578,7 +598,7 @@ public:
    std::wstring plate=L"Plate "+std::to_wstring(p.plate.w)+L" x "+std::to_wstring(p.plate.h);
    std::wstring full=L"Overscan "+std::to_wstring(p.expanded.w)+L" x "+std::to_wstring(p.expanded.h);
    std::wstring render=std::to_wstring(p.render.w)+L" x "+std::to_wstring(p.render.h);
-   if(!applied)render+=L" (preview)";
+   if(!applied&&!inactive)render+=L" (preview)";
    const auto originalSize=gw->GetTextPointSize();const auto originalWeight=gw->GetTextWeight();
    auto label=[&](const std::wstring& text,double xx,double yy,int align,bool centerY){
     SIZE extent{};gw->getTextExtents(text.c_str(),&extent);
@@ -591,6 +611,12 @@ public:
    gw->SetTextPointSize(11);gw->SetTextWeight(400);
    if(flags&2){gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);const auto edge=point(0.998,0.002);constexpr int inset=6;label(full,edge.x-inset,edge.y-inset,2,false);}
    if(flags&4){gw->setColor(TEXT_COLOR,0.25f,0.82f,0.93f);auto inner=point(b.x0/p.render.w,b.y1/p.render.h);SIZE extent{};gw->getTextExtents(plate.c_str(),&extent);label(plate,inner.x+6,inner.y+extent.cy+6,0,false);}
+   if(inactive){
+    // Twice the render label size, safe-frame yellow, centered in the frame.
+    const std::wstring warn=L"NOT ACTIVE OUTPUT";
+    gw->SetTextPointSize(24);gw->SetTextWeight(700);gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);
+    label(warn,x+w/2.0,y+h/2.0,1,true);
+   }
    gw->SetTextPointSize(originalSize);gw->SetTextWeight(originalWeight);
    gw->setRndLimits(old);
   }catch(...){}

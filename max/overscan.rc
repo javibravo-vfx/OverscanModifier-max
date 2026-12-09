@@ -1,18 +1,18 @@
 #include <windows.h>
 #include "resource.h"
 #define PANEL_ID IDD_OVERSCAN
-#define PANEL_HEIGHT 449
+#define PANEL_HEIGHT 463
 #define OPTICS_HEIGHT 78
-#define EXTENDED_LENS_Y 312
-#define LABELS_Y 325
-#define LABEL_ROW1_Y 335
-#define LABEL_ROW2_Y 346
-#define NUKE_Y 363
-#define NUKE_BUTTON_Y 374
-#define BAKE_Y 390
-#define BAKE_TEXT_Y 400
-#define BAKE_BUTTON_Y 410
-#define STATUS_Y 425
+#define EXTENDED_LENS_Y 326
+#define LABELS_Y 339
+#define LABEL_ROW1_Y 349
+#define LABEL_ROW2_Y 360
+#define NUKE_Y 377
+#define NUKE_BUTTON_Y 388
+#define BAKE_Y 404
+#define BAKE_TEXT_Y 414
+#define BAKE_BUTTON_Y 424
+#define STATUS_Y 439
 #include "overscan_panel.rcinc"
 #undef PANEL_ID
 #undef PANEL_HEIGHT
@@ -29,18 +29,18 @@
 #undef STATUS_Y
 
 #define PANEL_ID IDD_OVERSCAN_LOCAL
-#define PANEL_HEIGHT 475
+#define PANEL_HEIGHT 489
 #define OPTICS_HEIGHT 104
-#define EXTENDED_LENS_Y 325
-#define LABELS_Y 351
-#define LABEL_ROW1_Y 361
-#define LABEL_ROW2_Y 372
-#define NUKE_Y 389
-#define NUKE_BUTTON_Y 400
-#define BAKE_Y 416
-#define BAKE_TEXT_Y 426
-#define BAKE_BUTTON_Y 436
-#define STATUS_Y 451
+#define EXTENDED_LENS_Y 339
+#define LABELS_Y 365
+#define LABEL_ROW1_Y 375
+#define LABEL_ROW2_Y 386
+#define NUKE_Y 403
+#define NUKE_BUTTON_Y 414
+#define BAKE_Y 430
+#define BAKE_TEXT_Y 440
+#define BAKE_BUTTON_Y 450
+#define STATUS_Y 465
 #define LOCAL_OPTICS
 #include "overscan_panel.rcinc"
 #undef LOCAL_OPTICS
@@ -63,7 +63,7 @@ STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 8,"MS Shell Dlg"
 BEGIN
- CTEXT "OverscanModifier 0.1.11 Alpha",-1,3,4,102,10
+ CTEXT "OverscanModifier 0.1.12 Alpha",-1,3,4,102,10
  CTEXT "Developed by Javi Bravo",-1,3,16,102,10
  PUSHBUTTON "GitHub",IDC_GITHUB,7,29,94,12
  PUSHBUTTON "Check for updates",IDC_PLUGIN_UPDATE,7,44,94,12

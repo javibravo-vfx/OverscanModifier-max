@@ -117,3 +117,8 @@ References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027
 - **Scene base output:** one base for the whole scene, captured from Render Setup when the first camera's overscan turns on. Turning modifiers on/off in any order returns Render Setup to that base when the last one turns off. Set in Render Setup updates the base for all cameras; a manual Render Setup edit while every modifier is off becomes the new base.
 - **Render Setup driver:** the camera turned on or edited last drives Render Setup. Turning it off hands the output to another camera whose overscan is still on. Opening a camera's panel no longer takes Render Setup from another camera; other cameras keep updating only their lens compensation.
 - **Incoming sync:** only the camera driving Render Setup listens to it, and values written by the plugin itself are never adopted as manual edits. Fixes another camera's render Scale % changing when modifiers are toggled.
+
+### Alpha 0.1.12
+- **MAKE ACTIVE OUTPUT** button in Render output: makes this camera drive Render Setup. Disabled when Render Setup already matches this camera's render (it is active, or another camera uses identical values). Turning modifiers on/off still hands the output over as in 0.1.11.
+- Viewport: a camera whose lens is compensated but whose render does not match Render Setup shows a centered **NOT ACTIVE OUTPUT** label (double size, safe-frame yellow).
+- The Plate group reads **Plate (all cameras)** when more than one camera has an Overscan modifier.
