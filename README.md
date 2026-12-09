@@ -45,3 +45,11 @@ Adapt SDK path/library folder to your installation (`MAXSDK_LIB` CMake cache). E
 For original size `P`, expanded size `E` and actual render `R`, use uniform scale `s = R.width/E.width` (width mode, or `R.height/E.height` for height mode). Round the other dimension upward. Physical pixel aspect is separate from image aspect. Padding in plate pixels is `(R/s-E)/2`. The Nuke inverse uses scale `1/s`, x/y translation `-left-paddingX`, `-bottom-paddingY`; reformat to the plate with pbb and crop to `[-left,-bottom,plate.width+right,plate.height+top]`. This is an edge-coordinate convention; an integration test is required in Nuke for pixel-center/filter behavior and non-square PAR. Horizontal gate multiplier is `R.width/(s*P.width)`, then `fov'=2 atan(tan(fov/2)*multiplier)`. Lens shift/asymmetric projection is intentionally not baked by the initial Standard camera adapter.
 
 References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027/ENU/MAXDEV-Developer/files/about_the_3ds_max_sdk/sdk_requirements.html), [Modifier SDK](https://help.autodesk.com/cloudhelp/2027/ENU/MAXDEV-CPP-API-REF/class_modifier.html), [Nuke Reformat](https://learn.foundry.com/nuke/content/reference_guide/transform_nodes/reformat.html).
+
+### Alpha 0.1.1 (Max 2027)
+- Initial plate/output uses current Render Setup, with zero overscan.
+- Auto update (on by default) applies valid edits after a short typing pause or when leaving a field. Turn it off for preview/manual Apply.
+- Compact, horizontally adaptive rollup; inactive overscan inputs hidden.
+- Camera viewport displays original plate (cyan), expanded render boundary (yellow), and three planned resolutions. Preview is labeled when not applied; enable Safe Frames for exact composition.
+- Standard camera film width (Render Setup aperture) and lens in mm; original lens shown after application.
+- Restore returns native settings and disables auto update. Camera and renderer limits from 0.1.0 still apply.
