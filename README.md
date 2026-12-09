@@ -1,0 +1,47 @@
+# Overscan Modifier — 0.1.0 source preview
+
+Native 3ds Max 2027 camera modifier (C++20/Windows x64), with an independently testable VFX resolution and Nuke export engine. No MAXScript dependency. **Development preview, not a compiled or production-tested .dlm.** The portable C++ core was compiled and tested on Linux; the Windows SDK integration has not been compiled or loaded in Max yet.
+
+## Current scope
+
+- Plate dimensions, pixel aspect, target overscan size / margins (L,R,T,B) / total percent.
+- Render width, height or percentage. The other dimension is rounded upward to protect image coverage, with symmetric fractional padding and uniform scale.
+- Copy Transform → Reformat (preserve bbox) → Crop as Nuke node text. Calculated using a lower-left, half-open plate coordinate system. Native Nuke paste has not yet been tested.
+- Native object-space modifier class and Win32 rollup; versioned settings in .max, a viewport overlay callback (safe frames must be enabled), and an explicit Apply/Restore path for **non-instanced Standard perspective Free/Target cameras with a static horizontal FOV only**. Native behavior is unverified until it is built and exercised in Max 2027. Camera transform animation is not changed. Unsupported cameras, asymmetrical camera projection, orthographic camera, animated focal controllers and extra modifiers are explicitly refused for Apply. The calculation/clipboard still supports asymmetrical overscan.
+- Apply stores the expanded horizontal FOV and render output in native Max parameters; the modifier itself is pass-through. This is a deliberately explicit, portable approach: toggling or removing the modifier does not automatically restore the camera. Restore explicitly before removal to recover original FOV. Use a separate scene copy, remove the modifier after applying if a plugin-free delivery is needed, and verify the render; a clean automated Bake & Remove action is not implemented. Global Render Setup currently changes only on Apply, not on camera switch. Undo/Redo and farm-safe export still need integration. Do not deploy in production until SDK/renderer tests pass.
+- EXR header/output processing deliberately deferred as agreed. No changes to render file writers in this revision.
+
+## Build
+
+For the mathematical core on any C++20 toolchain:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Or use `g++ -std=c++20 -Wall -Wextra -Werror -O2 -Isrc src/overscan.cpp tests/core_tests.cpp -o overscan-tests` and run it.
+
+For the native plug-in use Windows x64, Visual Studio 2022 v143 (Autodesk specifies 17.14.13), CMake >=3.24, Autodesk Max 2027 SDK installed locally. The SDK is not redistributed in the ZIP.
+
+```powershell
+.\build-max2027.ps1 -MaxSdkRoot "C:\Program Files\Autodesk\3ds Max 2027 SDK\maxsdk"
+```
+
+Adapt SDK path/library folder to your installation (`MAXSDK_LIB` CMake cache). Expected build output: `build-max2027/Release/OverscanModifier.dlm`. **Build instructions are provided for SDK verification, not proof of a successful Max build.** Test in a disposable scene first; do not install this preview in a production farm.
+
+## Acceptance checklist (next development stage)
+
+1. Compile native adapter against the actual Max 2027 SDK and address any API/build incompatibilities.
+2. Add modifier via Modifier List to free/target Standard camera, try 3840×2160 → 3980×2260 → 1990×1130. Confirm horizontal FOV, plate safe-frame guide, render output and compare a reference grid in Nuke.
+3. Test alternate output width 1600 → 1600×909, verify uniform scale and 0.56875 original-pixel vertical padding each side. Test odd/asymmetric margins (calculation only at present).
+4. Confirm guide in Nitrous camera viewport with camera unselected, toggling safe frame, resize and multi-viewport; check save/reopen, clone and disabled modifier.
+5. Verify Restore, plugin-free .max export, Undo/Redo, multi-camera render selection, animated focal and native Physical/VRay/Corona camera adapters, camera shift and renderer validation (V-Ray, Arnold, Corona). Until validated, the camera adapter intentionally rejects unknown camera types.
+6. EXR output module later: displayWindow/dataWindow, subpixel metadata, multipart/AOVs and each frame buffer writer. Keep independent of camera modifier core.
+
+## Math conventions
+
+For original size `P`, expanded size `E` and actual render `R`, use uniform scale `s = R.width/E.width` (width mode, or `R.height/E.height` for height mode). Round the other dimension upward. Physical pixel aspect is separate from image aspect. Padding in plate pixels is `(R/s-E)/2`. The Nuke inverse uses scale `1/s`, x/y translation `-left-paddingX`, `-bottom-paddingY`; reformat to the plate with pbb and crop to `[-left,-bottom,plate.width+right,plate.height+top]`. This is an edge-coordinate convention; an integration test is required in Nuke for pixel-center/filter behavior and non-square PAR. Horizontal gate multiplier is `R.width/(s*P.width)`, then `fov'=2 atan(tan(fov/2)*multiplier)`. Lens shift/asymmetric projection is intentionally not baked by the initial Standard camera adapter.
+
+References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027/ENU/MAXDEV-Developer/files/about_the_3ds_max_sdk/sdk_requirements.html), [Modifier SDK](https://help.autodesk.com/cloudhelp/2027/ENU/MAXDEV-CPP-API-REF/class_modifier.html), [Nuke Reformat](https://learn.foundry.com/nuke/content/reference_guide/transform_nodes/reformat.html).
