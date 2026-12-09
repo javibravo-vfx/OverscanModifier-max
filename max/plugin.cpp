@@ -16,6 +16,7 @@
 #include <maxapi.h>
 #include "overscan.hpp"
 #include "resource.h"
+#include "updater.hpp"
 using namespace overscan;
 namespace {
 HINSTANCE instance{};
@@ -145,6 +146,7 @@ public:
   }
   if((id==IDC_OMODE||id==IDC_RMODE)&&code==CBN_SELCHANGE){m->changeMode(h,id);return TRUE;}
   if(code!=BN_CLICKED)return FALSE;
+  if(id==IDC_PLUGIN_UPDATE){try{updater::launch(h,instance);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
   if(id==IDC_GUIDE){m->d.show=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_AUTO){m->automatic=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);if(m->automatic)m->commitFields(h);else m->status(h,L"Manual update");return TRUE;}
   if(id==IDC_APPLY||id==IDC_COPY){m->commitFields(h,id==IDC_APPLY,id==IDC_COPY);return TRUE;}

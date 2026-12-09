@@ -53,3 +53,9 @@ References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027
 - Camera viewport displays original plate (cyan), expanded render boundary (yellow), and three planned resolutions. Preview is labeled when not applied; enable Safe Frames for exact composition.
 - Standard camera film width (Render Setup aperture) and lens in mm; original lens shown after application.
 - Restore returns native settings and disables auto update. Camera and renderer limits from 0.1.0 still apply.
+
+### Alpha 0.1.2
+- Plugin updates button: finds versioned Max 2027 release assets on GitHub.
+- Downloads only after user confirmation; validates the release SHA-256 checksum.
+- Waits for Max to close before atomically replacing the installed DLM, keeping one .bak backup. Windows may prompt for elevation for Program Files.
+- This is separate from the Auto update checkbox for camera/render parameters.
