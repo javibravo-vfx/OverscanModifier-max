@@ -122,3 +122,9 @@ References: [Max 2027 SDK requirements](https://help.autodesk.com/cloudhelp/2027
 - **MAKE ACTIVE OUTPUT** button in Render output: makes this camera drive Render Setup. Disabled when Render Setup already matches this camera's render (it is active, or another camera uses identical values). Turning modifiers on/off still hands the output over as in 0.1.11.
 - Viewport: a camera whose lens is compensated but whose render does not match Render Setup shows a centered **NOT ACTIVE OUTPUT** label (double size, safe-frame yellow).
 - The Plate group reads **Plate (all cameras)** when more than one camera has an Overscan modifier.
+
+### Alpha 0.1.13
+- **Warning** checkbox in Viewport Labels (on by default) controls the NOT ACTIVE OUTPUT label and the pre-render warning. Not recommended to turn off.
+- **Pre-render warning:** if the camera in the active viewport has overscan applied but Render Setup holds another camera's output, Max logs a warning (Max log) and shows it in the prompt line for 15 s. The render is not stopped. Uses the active viewport camera; a render with a locked view/other camera is not checked yet.
+- **Nuke export:** node names are prefixed with the camera name (`CAM_A_CG_To_Plate`, `CAM_A_Plate_Format`, `CAM_A_Overscan_BBox`), so several cameras can be pasted in one script.
+- **Corona Camera (experimental):** CoronaCam is recognised. Its FOV track is compensated when it is an angle parameter; otherwise the focal length is scaled by 1/gate (exact for the pinhole projection). The resulting camera FOV is verified after every change and the camera is reverted on mismatch. Parameter names are discovered at runtime and need validation in an installed Corona session. A Corona Camera Modifier with FOV override is not detected yet and may override the result. If the Modifier List hides CoronaCam, use Utilities > Overscan Camera.

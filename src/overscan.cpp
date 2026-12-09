@@ -1,5 +1,6 @@
 #include "overscan.hpp"
 #include <cmath>
+#include <cctype>
 #include <stdexcept>
 #include <sstream>
 #include <iomanip>
@@ -34,6 +35,15 @@ double expandHorizontalFov(double radians,const Plan& p){if(!std::isfinite(radia
 double projectionZoomMultiplier(double originalFilm,double targetFilm,double gate){if(!std::isfinite(originalFilm)||!std::isfinite(targetFilm)||!std::isfinite(gate)||originalFilm<=0||targetFilm<=0||gate<=0)throw std::invalid_argument("Invalid physical camera projection");return targetFilm/(originalFilm*gate);}
 // Crop black outside adds a one-pixel black border in Nuke. Disable it to
 // keep the precise half-open overscan data window, with the plate as format.
-std::string nukeNodes(const Plan& p){std::ostringstream o;o.imbue(std::locale::classic());o<<std::setprecision(15);
- o<<"Transform {\n center {0 0}\n scale "<<p.inverse<<"\n translate {"<<p.shiftX<<' '<<p.shiftY<<"}\n name CG_To_Plate\n xpos 0\n ypos 0\n}\nReformat {\n type \"to box\"\n box_width "<<p.plate.w<<"\n box_height "<<p.plate.h<<"\n box_pixel_aspect "<<p.pixelAspect<<"\n box_fixed true\n resize none\n center false\n pbb true\n name Plate_Format\n xpos 0\n ypos 90\n}\nCrop {\n box {"<<p.bbox.x0<<' '<<p.bbox.y0<<' '<<p.bbox.x1<<' '<<p.bbox.y1<<"}\n reformat false\n intersect false\n crop false\n softness 0\n name Overscan_BBox\n xpos 0\n ypos 180\n}\n";return o.str();}
+// Nuke node names: letters, digits and underscores, never starting with a digit.
+std::string nukePrefix(const std::string& name){std::string out;for(unsigned char c:name)out+=std::isalnum(c)?char(c):'_';
+ while(out.find("__")!=std::string::npos)out.replace(out.find("__"),2,"_");
+ while(!out.empty()&&out.front()=='_')out.erase(0,1);
+ while(!out.empty()&&out.back()=='_')out.pop_back();
+ if(out.empty())return {};
+ if(std::isdigit(static_cast<unsigned char>(out.front())))out="Cam_"+out;
+ return out+"_";
+}
+std::string nukeNodes(const Plan& p,const std::string& cameraName){const std::string n=nukePrefix(cameraName);std::ostringstream o;o.imbue(std::locale::classic());o<<std::setprecision(15);
+ o<<"Transform {\n center {0 0}\n scale "<<p.inverse<<"\n translate {"<<p.shiftX<<' '<<p.shiftY<<"}\n name "<<n<<"CG_To_Plate\n xpos 0\n ypos 0\n}\nReformat {\n type \"to box\"\n box_width "<<p.plate.w<<"\n box_height "<<p.plate.h<<"\n box_pixel_aspect "<<p.pixelAspect<<"\n box_fixed true\n resize none\n center false\n pbb true\n name "<<n<<"Plate_Format\n xpos 0\n ypos 90\n}\nCrop {\n box {"<<p.bbox.x0<<' '<<p.bbox.y0<<' '<<p.bbox.x1<<' '<<p.bbox.y1<<"}\n reformat false\n intersect false\n crop false\n softness 0\n name "<<n<<"Overscan_BBox\n xpos 0\n ypos 180\n}\n";return o.str();}
 }

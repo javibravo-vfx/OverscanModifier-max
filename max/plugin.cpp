@@ -16,6 +16,7 @@
 #include <maxapi.h>
 #include <utilapi.h>
 #include <notify.h>
+#include <log.h>
 #include <notifyParams.h>
 #include "live_fov.hpp"
 #include "camera_adapter.hpp"
@@ -39,7 +40,7 @@ struct Data {
  double gx0=0,gy0=0,gx1=0,gy1=0;
 };
 struct Optics {
- int version=1, exactHeight=0, outputApplied=0, labelFlags=7;
+ int version=1, exactHeight=0, outputApplied=0, labelFlags=15; // 1 render, 2 overscan, 4 plate, 8 not-active warning
  double film=0, cropLens=0, oldFilm=0, appliedFilm=0, appliedGate=1;
 };
 struct CameraSettings {int version=1,overrideFilm=0,filmApplied=0,baked=0;};
@@ -131,6 +132,7 @@ public:
  }
  // Render Setup already shows exactly this camera's render (it is active, or another
  // camera uses identical values).
+ std::string cameraName(){try{auto* n=selected();std::string out;for(const MCHAR* c=n->GetName();c&&*c;++c)out+=*c<128?char(*c):'_';return out;}catch(...){return {};}}
  bool outputMatches(){try{auto p=plan();auto* i=GetCOREInterface();return i->GetRendWidth()==p.render.w&&i->GetRendHeight()==p.render.h&&std::abs(i->GetRendPixelAspect()-p.pixelAspect)<1e-6;}catch(...){return true;}}
  void updateSceneControls(HWND h){
   if(!h)return;
@@ -253,7 +255,7 @@ public:
   put(h,IDC_OW,d.omode==2?d.percent:d.omode==1?d.left:d.fullW);put(h,IDC_OH,d.omode==1?d.top:d.fullH);
   SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);
   CheckDlgButton(h,IDC_GUIDE,d.show?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_AUTO,syncFromRenderSetup?BST_CHECKED:BST_UNCHECKED);
-  CheckDlgButton(h,IDC_LABEL_RENDER,optics.labelFlags&1?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_OVER,optics.labelFlags&2?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_PLATE,optics.labelFlags&4?BST_CHECKED:BST_UNCHECKED);
+  CheckDlgButton(h,IDC_LABEL_RENDER,optics.labelFlags&1?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_OVER,optics.labelFlags&2?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_PLATE,optics.labelFlags&4?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_WARN,optics.labelFlags&8?BST_CHECKED:BST_UNCHECKED);
   visibleModes(h);renderFields(h);writing=false;
  }
  void readFields(HWND h){
@@ -303,7 +305,7 @@ public:
    const bool plateChanged=d.pw!=beforeW||d.ph!=beforeH||std::abs(d.par-beforePar)>1e-9;
    if(d.omode==0&&(lastEdit==IDC_PW||lastEdit==IDC_PH)){writing=true;put(h,IDC_OW,d.fullW);put(h,IDC_OH,d.fullH);writing=false;}
    auto p=plan();renderFields(h);SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);lastEdit=0;
-   if(copy){clipboard(h,nukeNodes(plan()));refresh(h);status(h,L"Nuke nodes copied");return;}
+   if(copy){clipboard(h,nukeNodes(plan(),cameraName()));refresh(h);status(h,L"Nuke nodes copied");return;}
    if(IsEnabled()&&!cameraSettings.baked){apply();status(h,L"Camera + render synced");}else{status(h,cameraSettings.baked?L"Baked":L"Modifier off");redrawGuide();}
    if(plateChanged){sharePlate();redrawGuide();}
    refresh(h);
@@ -535,6 +537,7 @@ public:
   if(id>=IDC_MODE_FULL&&id<=IDC_MODE_PERCENT){m->changeMode(h,id-IDC_MODE_FULL);return TRUE;}
   if(id==IDC_PLUGIN_UPDATE){try{updater::launch(h,instance);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
   if(id>=IDC_LABEL_RENDER&&id<=IDC_LABEL_PLATE){int bit=1<<(id-IDC_LABEL_RENDER);if(IsDlgButtonChecked(h,id)==BST_CHECKED)m->optics.labelFlags|=bit;else m->optics.labelFlags&=~bit;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
+  if(id==IDC_LABEL_WARN){if(IsDlgButtonChecked(h,id)==BST_CHECKED)m->optics.labelFlags|=8;else m->optics.labelFlags&=~8;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_GUIDE){m->d.show=IsDlgButtonChecked(h,id)==BST_CHECKED;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_OVERRIDE_FILM){
    m->cameraSettings.overrideFilm=IsDlgButtonChecked(h,id)==BST_CHECKED;
@@ -567,6 +570,20 @@ public:
 OverscanMod* findModifier(INode* n,const OverscanMod* wanted){if(!n)return nullptr;Object* o=n->GetObjectRef();while(o&&o->SuperClassID()==GEN_DERIVOB_CLASS_ID){auto* d=static_cast<IDerivedObject*>(o);for(int k=0;k<d->NumModifiers();k++){auto* m=d->GetModifier(k);if(m&&isOverscanClass(m->ClassID())&&(!wanted||m==wanted))return static_cast<OverscanMod*>(m);}o=d->GetObjRef();}return nullptr;}
 INode* ownerNode(INode* root,const OverscanMod* mod){if(!root)return nullptr;if(findModifier(root,mod))return root;for(int j=0;j<root->NumberOfChildren();++j)if(auto* n=ownerNode(root->GetChildNode(j),mod))return n;return nullptr;}
 void collectMods(INode* root,std::vector<OverscanMod*>& out){if(!root)return;if(auto* m=findModifier(root))out.push_back(m);for(int j=0;j<root->NumberOfChildren();++j)collectMods(root->GetChildNode(j),out);}
+// Before a render: warn (without stopping it) when the camera in the active viewport
+// has overscan applied but Render Setup holds another camera's output.
+void preRender(void*,NotifyInfo*){
+ try{
+  auto* ip=GetCOREInterface();if(!ip)return;
+  auto& v=ip->GetActiveViewExp();if(v.GetViewType()!=VIEW_CAMERA)return;
+  auto* n=v.GetViewCamera();auto* m=findModifier(n);
+  if(!m||!m->IsEnabled()||m->cameraSettings.baked||!m->d.applied||!(m->optics.labelFlags&8)||m->outputMatches())return;
+  auto p=m->plan();
+  std::wstring msg=L"Overscan: camera '"+std::wstring(n->GetName())+L"' is NOT the active output. Render Setup "+std::to_wstring(ip->GetRendWidth())+L" x "+std::to_wstring(ip->GetRendHeight())+L", camera needs "+std::to_wstring(p.render.w)+L" x "+std::to_wstring(p.render.h)+L". Use MAKE ACTIVE OUTPUT.";
+  if(auto* log=ip->Log())log->LogEntry(SYSLOG_WARN,FALSE,const_cast<MCHAR*>(name),const_cast<MCHAR*>(L"%s"),msg.c_str());
+  ip->DisplayTempPrompt(msg.c_str(),15000);
+ }catch(...){}
+}
 void modNotification(void*,NotifyInfo* info){
  if(!info)return;auto* p=info->intcode==NOTIFY_PRE_MODIFIER_DELETED?GetNotifyParam<NOTIFY_PRE_MODIFIER_DELETED>(info):GetNotifyParam<NOTIFY_POST_MODIFIER_ADDED>(info);if(!p)return;
  if(!p->mod||!isOverscanClass(p->mod->ClassID()))return;auto* m=static_cast<OverscanMod*>(p->mod);
@@ -611,7 +628,7 @@ public:
    gw->SetTextPointSize(11);gw->SetTextWeight(400);
    if(flags&2){gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);const auto edge=point(0.998,0.002);constexpr int inset=6;label(full,edge.x-inset,edge.y-inset,2,false);}
    if(flags&4){gw->setColor(TEXT_COLOR,0.25f,0.82f,0.93f);auto inner=point(b.x0/p.render.w,b.y1/p.render.h);SIZE extent{};gw->getTextExtents(plate.c_str(),&extent);label(plate,inner.x+6,inner.y+extent.cy+6,0,false);}
-   if(inactive){
+   if(inactive&&(m->optics.labelFlags&8)){
     // Twice the render label size, safe-frame yellow, centered in the frame.
     const std::wstring warn=L"NOT ACTIVE OUTPUT";
     gw->SetTextPointSize(24);gw->SetTextWeight(700);gw->setColor(TEXT_COLOR,0.9f,0.72f,0.25f);
@@ -684,5 +701,5 @@ extern "C" __declspec(dllexport) const MCHAR* LibDescription(){return name;}
 extern "C" __declspec(dllexport) int LibNumberClasses(){return 4;}
 extern "C" __declspec(dllexport) ClassDesc* LibClassDesc(int i){return i==0?static_cast<ClassDesc*>(&desc):i==1?static_cast<ClassDesc*>(&liveFovDesc):i==2?static_cast<ClassDesc*>(&vrayDesc):i==3?static_cast<ClassDesc*>(&addCameraDesc):nullptr;}
 extern "C" __declspec(dllexport) ULONG LibVersion(){return VERSION_3DSMAX;}
-extern "C" __declspec(dllexport) int LibInitialize(){RegisterNotification(modNotification,nullptr,NOTIFY_PRE_MODIFIER_DELETED);RegisterNotification(modNotification,nullptr,NOTIFY_POST_MODIFIER_ADDED);GetCOREInterface()->RegisterViewportDisplayCallback(FALSE,&guide);return TRUE;}
-extern "C" __declspec(dllexport) int LibShutdown(){UnRegisterNotification(modNotification,nullptr,NOTIFY_PRE_MODIFIER_DELETED);UnRegisterNotification(modNotification,nullptr,NOTIFY_POST_MODIFIER_ADDED);GetCOREInterface()->UnRegisterViewportDisplayCallback(FALSE,&guide);return TRUE;}
+extern "C" __declspec(dllexport) int LibInitialize(){RegisterNotification(preRender,nullptr,NOTIFY_PRE_RENDER);RegisterNotification(modNotification,nullptr,NOTIFY_PRE_MODIFIER_DELETED);RegisterNotification(modNotification,nullptr,NOTIFY_POST_MODIFIER_ADDED);GetCOREInterface()->RegisterViewportDisplayCallback(FALSE,&guide);return TRUE;}
+extern "C" __declspec(dllexport) int LibShutdown(){UnRegisterNotification(preRender,nullptr,NOTIFY_PRE_RENDER);UnRegisterNotification(modNotification,nullptr,NOTIFY_PRE_MODIFIER_DELETED);UnRegisterNotification(modNotification,nullptr,NOTIFY_POST_MODIFIER_ADDED);GetCOREInterface()->UnRegisterViewportDisplayCallback(FALSE,&guide);return TRUE;}

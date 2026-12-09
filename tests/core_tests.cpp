@@ -18,6 +18,8 @@ int main(){Input i;auto p=calculate(i);check(p.render==Size{1990,1130},"half ren
  near(p.inverse,2);near(p.shiftX,-384);near(p.shiftY,-216);
  near(p.bbox.x0,-384);near(p.bbox.y0,-216);near(p.bbox.x1,4224);near(p.bbox.y1,2376);
  near(p.bbox.x1-p.bbox.x0,4608);near(p.bbox.y1-p.bbox.y0,2592);
+ check(nukePrefix("CAM A-01")=="CAM_A_01_","nuke prefix");check(nukePrefix("01 shot")=="Cam_01_shot_","nuke digit prefix");check(nukePrefix("")=="","nuke empty prefix");
+ check(nukeNodes(p,"CAM_A").find("name CAM_A_CG_To_Plate")!=std::string::npos,"nuke camera names");
  const auto nk=nukeNodes(p);
  check(nk.find("scale 2\n translate {-384 -216}")!=std::string::npos,"Nuke inverse transform");
  check(nk.find("box_width 3840\n box_height 2160")!=std::string::npos,"Nuke plate format");

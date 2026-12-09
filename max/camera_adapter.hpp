@@ -5,7 +5,7 @@
 #include <cwctype>
 #include <initializer_list>
 namespace {
-enum class CameraKind { Unknown, Standard, Physical, VRay };
+enum class CameraKind { Unknown, Standard, Physical, VRay, Corona };
 std::wstring normalized(const wchar_t* s){
  std::wstring out;if(s)for(;*s;++s)if(iswalnum(*s))out+=wchar_t(towlower(*s));return out;
 }
@@ -15,10 +15,12 @@ CameraKind kind(CameraObject* c){
  if(c->ClassID()==MaxSDK::IPhysicalCamera::GetClassID())return CameraKind::Physical;
  MSTR s;c->GetClassName(s,false);auto n=normalized(s.data());
  if(n==L"vrayphysicalcamera"||n==L"vraycamera"||n==L"vrayphysicalcam"||n==L"vraycam")return CameraKind::VRay;
+ // Corona Camera (experimental): own FOV / focal length / film width parameters.
+ if(n==L"coronacam"||n==L"coronacamera")return CameraKind::Corona;
  return CameraKind::Unknown;
 }
 const wchar_t* kindName(CameraKind k){
- switch(k){case CameraKind::Standard:return L"Standard (global)";case CameraKind::Physical:return L"Physical (local)";case CameraKind::VRay:return L"V-Ray (local)";default:return L"Unsupported";}
+ switch(k){case CameraKind::Standard:return L"Standard (global)";case CameraKind::Physical:return L"Physical (local)";case CameraKind::VRay:return L"V-Ray (local)";case CameraKind::Corona:return L"Corona (local)";default:return L"Unsupported";}
 }
 struct Slot{
  IParamBlock2* pb=nullptr;ParamID id=0;
@@ -30,6 +32,7 @@ struct Slot{
  LiveFov* live()const{return pb?dynamic_cast<LiveFov*>(controller()):nullptr;}
  float original(TimeValue t)const{if(auto* l=live()){Interval v=FOREVER;return l->original(t,v);}return value(t);}
  bool animatable()const{return pb&&(pb->GetParamDef(id).flags&P_ANIMATABLE)!=0;}
+ bool angle()const{return pb&&pb->GetParamDef(id).type==TYPE_ANGLE;}
 };
 Slot findSlot(CameraObject* c,std::initializer_list<const wchar_t*> names,bool boolean=false){
  if(!c)return {};
@@ -47,14 +50,22 @@ struct LocalCamera{
  CameraObject* camera;CameraKind type;
  Slot film,fov,zoom,specify,focal;
  LocalCamera(CameraObject* c):camera(c),type(kind(c)){
-  if(type!=CameraKind::Physical&&type!=CameraKind::VRay)return;
+  if(type!=CameraKind::Physical&&type!=CameraKind::VRay&&type!=CameraKind::Corona)return;
   film=findSlot(c,{L"film_width_mm",L"film_width",L"film_gate",L"film_gate_mm",L"sensor_width",L"sensor_width_mm"});
   // Physical and V-Ray expose their nominal lens directly in millimeters.
   focal=findSlot(c,{L"focal_length_mm",L"focal_length"});
   fov=findSlot(c,{L"fov",L"field_of_view"});
   zoom=findSlot(c,{L"zoom_factor",L"zoom"});
   specify=findSlot(c,{L"specify_fov",L"use_fov",L"specify_field_of_view"},true);
+  if(type==CameraKind::Corona){
+   // Corona has no Specify FOV switch. Compensate the FOV track when it is a true
+   // angle parameter; otherwise scale the focal length (focal/gate is exact for a
+   // pinhole projection). apply() verifies the resulting FOV and reverts if wrong.
+   coronaFov=fov&&fov.angle()&&fov.animatable();
+   if(!coronaFov){fov={};zoom=focal;}
+  }
  }
+ bool coronaFov=false;
  double filmMM(TimeValue t)const{
   if(type==CameraKind::Physical){if(auto* p=dynamic_cast<MaxSDK::IPhysicalCamera*>(camera)){Interval v=FOREVER;double mm=p->GetFilmWidth(t,v)*GetSystemUnitScale(UNITS_MILLIMETERS);if(mm>0&&std::isfinite(mm))return mm;}}
   if(film){double raw=film.value(t);if(raw>0&&std::isfinite(raw))return raw;}
@@ -68,7 +79,7 @@ struct LocalCamera{
   return camera->GetFOV(t);
  }
  double nominalLensMM(TimeValue t)const{
-  if(!focal)return 0;double mm=focal.value(t);return std::isfinite(mm)&&mm>0?mm:0;
+  if(!focal)return 0;double mm=focal.original(t);return std::isfinite(mm)&&mm>0?mm:0;
  }
  double originalZoom(TimeValue t)const{return zoom?zoom.original(t):0;}
  double currentZoom(TimeValue t)const{return zoom?zoom.value(t):0;}
@@ -76,6 +87,7 @@ struct LocalCamera{
   double current=filmMM(t);if(film&&film.live()){auto raw=film.value(t);if(raw>0)return current*film.original(t)/raw;}return current;
  }
  bool explicitFov(TimeValue t)const{
+  if(type==CameraKind::Corona){if(!coronaFov&&!zoom)throw std::runtime_error("Corona camera FOV/focal track unavailable");return coronaFov;}
   if(!specify)throw std::runtime_error("Camera Specify FOV parameter unavailable");
   auto* ctrl=specify.controller();if(ctrl&&ctrl->IsAnimated())throw std::runtime_error("Animated Specify FOV switch unsupported");
   return specify.boolean(t)!=0;
