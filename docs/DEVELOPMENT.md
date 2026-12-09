@@ -16,9 +16,9 @@ Native plug-in: Windows x64, Visual Studio 2022 (v143), CMake 3.24+ and the Auto
 .\build-max2027.ps1 -MaxSdkRoot "C:\Program Files\Autodesk\3ds Max 2027 SDK\maxsdk"
 ```
 
-Output: `build-max2027/Release/OverscanModifier.dlm`.
+Output: `build-max2027/Release/OverscanModifier.dlm`. Pass `-DOVERSCAN_MAX_YEAR=2025` or `2026` to CMake to build for another release with its SDK.
 
-GitHub Actions builds the plug-in on every push to `build-max2027` using the official SDK. A commit message containing `[publish-alpha]` publishes a pre-release with the `.dlm`.
+GitHub Actions builds the plug-in for 3ds Max 2025, 2026 and 2027 on every push to `build-max2027` using the official SDKs. A commit message containing `[publish-alpha]` publishes a pre-release with the `.dlm`.
 
 ## Math conventions
 

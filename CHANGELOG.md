@@ -2,6 +2,9 @@
 
 Overscan Modifier for 3ds Max 2027. Alpha builds are published as GitHub releases.
 
+## Alpha 0.1.16
+- Native builds for **3ds Max 2025, 2026 and 2027** in every release (`OverscanModifier-Max2025.dlm`, `-Max2026.dlm`, `-Max2027.dlm`). Check for updates downloads the build for the running Max version. Max 2025/2026 builds compile against their official SDKs; runtime validation in those versions is pending.
+
 ## Alpha 0.1.15
 - Viewport warning **LENS BREATHING ON** (bold orange, bottom center) when a Physical or V-Ray camera's lens breathing changes the framing compared to a pinhole camera with the same lens and film. Physical: Lens Breathing amount is not 0 and Specify FOV is off. V-Ray: the camera FOV differs from the pinhole FOV of its focal length, film and zoom (needs validation: depends on V-Ray reporting the breathing FOV). Controlled by the Warning checkbox.
 - Render label shows the render scale in parentheses, e.g. `1536 x 864 (50%)`, when it is not 100%. New **Scale %** checkbox in Viewport Labels, on by default.
