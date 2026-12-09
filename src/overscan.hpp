@@ -1,0 +1,23 @@
+#pragma once
+#include <cstdint>
+#include <string>
+namespace overscan {
+struct Size { int w=3840,h=2160; bool operator==(const Size&) const = default; };
+struct Margins { int left=70,right=70,top=50,bottom=50; bool operator==(const Margins&) const = default; };
+struct Box { double x0,y0,x1,y1; };
+enum class RenderMode { Width, Height, Percent };
+struct Input { Size plate; Margins margin; RenderMode mode=RenderMode::Width; double value=1990; double pixelAspect=1; };
+struct Plan {
+ Size plate, expanded, render; Margins margin;
+ double scale, pixelAspect, inverse, paddedX, paddedY, shiftX, shiftY;
+ // Nuke lower-left, edge coordinates. Both boxes are half-open.
+ Box bbox, plateInRender;
+ double horizontalGateMultiplier() const { return render.w / (scale * plate.w); }
+ bool centered() const { return margin.left==margin.right && margin.top==margin.bottom; }
+};
+Margins fromSize(Size plate, Size full);
+Margins fromPercent(Size plate, double percent);
+Plan calculate(const Input& input);
+double expandHorizontalFov(double radians, const Plan& p);
+std::string nukeNodes(const Plan& p);
+}

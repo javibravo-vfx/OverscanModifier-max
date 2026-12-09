@@ -1,0 +1,31 @@
+#include "overscan.hpp"
+#include <cmath>
+#include <stdexcept>
+#include <sstream>
+#include <iomanip>
+#include <locale>
+#include <numbers>
+namespace overscan {
+namespace {
+constexpr int limit=100000;
+void size(Size s){ if(s.w<1||s.h<1||s.w>limit||s.h>limit) throw std::invalid_argument("Invalid image dimensions (1-100000)"); }
+int roundSafe(double v){if(!std::isfinite(v)||v<0||v>limit) throw std::invalid_argument("Value out of range"); return static_cast<int>(std::lround(v));}
+int ceilRatio(std::int64_t n,std::int64_t d){auto x=(n+d-1)/d; if(x<1||x>limit)throw std::invalid_argument("Render dimensions out of range"); return static_cast<int>(x);}
+}
+Margins fromSize(Size p,Size f){size(p);size(f);if(f.w<p.w||f.h<p.h)throw std::invalid_argument("Overscan cannot be smaller than plate");int x=f.w-p.w,y=f.h-p.h;return {x/2,x-x/2,y-y/2,y/2};}
+Margins fromPercent(Size p,double v){size(p);if(!std::isfinite(v)||v<0)throw std::invalid_argument("Invalid overscan percentage");return fromSize(p,{roundSafe(p.w*(1+v/100)),roundSafe(p.h*(1+v/100))});}
+Plan calculate(const Input& i){
+ size(i.plate);const auto m=i.margin; for(int n:{m.left,m.right,m.top,m.bottom})if(n<0||n>limit)throw std::invalid_argument("Invalid overscan margin");
+ if(!std::isfinite(i.pixelAspect)||i.pixelAspect<=0||i.pixelAspect>10)throw std::invalid_argument("Invalid pixel aspect");
+ if(!std::isfinite(i.value)||i.value<=0)throw std::invalid_argument("Invalid render size");
+ const Size f{i.plate.w+m.left+m.right,i.plate.h+m.top+m.bottom};size(f);
+ Size r; double s;
+ if(i.mode==RenderMode::Height){r.h=roundSafe(i.value); if(!r.h)throw std::invalid_argument("Invalid height");r.w=ceilRatio(std::int64_t(f.w)*r.h,f.h);s=double(r.h)/f.h;}
+ else {r.w=roundSafe(i.mode==RenderMode::Percent?f.w*i.value/100:i.value);if(!r.w)throw std::invalid_argument("Invalid width");r.h=ceilRatio(std::int64_t(f.h)*r.w,f.w);s=double(r.w)/f.w;}
+ size(r);const double inv=1/s; const double px=(r.w*inv-f.w)/2,py=(r.h*inv-f.h)/2;
+ return {i.plate,f,r,m,s,i.pixelAspect,inv,px,py,-m.left-px,-m.bottom-py,{-double(m.left),-double(m.bottom),double(i.plate.w+m.right),double(i.plate.h+m.top)},{(m.left+px)*s,(m.bottom+py)*s,(m.left+px+i.plate.w)*s,(m.bottom+py+i.plate.h)*s}};
+}
+double expandHorizontalFov(double radians,const Plan& p){if(!std::isfinite(radians)||radians<=0||radians>=std::numbers::pi)throw std::invalid_argument("Invalid perspective FOV");return 2*std::atan(std::tan(radians/2)*p.horizontalGateMultiplier());}
+std::string nukeNodes(const Plan& p){std::ostringstream o;o.imbue(std::locale::classic());o<<std::setprecision(15);
+ o<<"Transform {\n center {0 0}\n scale "<<p.inverse<<"\n translate {"<<p.shiftX<<' '<<p.shiftY<<"}\n name CG_To_Plate\n}\nReformat {\n type \"to box\"\n box_width "<<p.plate.w<<"\n box_height "<<p.plate.h<<"\n box_pixel_aspect "<<p.pixelAspect<<"\n box_fixed true\n resize none\n center false\n pbb true\n name Plate_Format\n}\nCrop {\n box {"<<p.bbox.x0<<' '<<p.bbox.y0<<' '<<p.bbox.x1<<' '<<p.bbox.y1<<"}\n reformat false\n intersect false\n name Overscan_BBox\n}\n";return o.str();}
+}
