@@ -4,6 +4,9 @@
 #include <string>
 #include <stdexcept>
 
+#ifndef OVERSCAN_MAX_YEAR
+#define OVERSCAN_MAX_YEAR 2027
+#endif
 namespace updater {
 inline std::wstring literal(const std::wstring& value) {
     std::wstring s=L"'";
@@ -27,26 +30,26 @@ inline void launch(HWND parent,HINSTANCE plugin) {
     wchar_t dll[32768]{};
     DWORD len=GetModuleFileNameW(plugin,dll,32768);
     if(!len||len>=32768)throw std::runtime_error("Cannot locate installed plugin");
-    std::wstring command=L"$dll="+literal(dll)+L";$maxPid="+std::to_wstring(GetCurrentProcessId())+L";$current=[version]'0.1.15';$ErrorActionPreference='Stop';\n";
+    std::wstring command=L"$dll="+literal(dll)+L";$maxPid="+std::to_wstring(GetCurrentProcessId())+L";$assetName='OverscanModifier-Max"+std::to_wstring(OVERSCAN_MAX_YEAR)+L".dlm';$current=[version]'0.1.15';$ErrorActionPreference='Stop';\n";
     command+=LR"PS(
 Add-Type -AssemblyName System.Windows.Forms
 function tell($message) { [void][Windows.Forms.MessageBox]::Show($message,'OverscanModifier') }
 try {
   [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
   $repo='javibravo-vfx/OverscanModifier-max'
-  $headers=@{'User-Agent'='OverscanModifier-Max2027';'Accept'='application/vnd.github+json'}
+  $headers=@{'User-Agent'='OverscanModifier-Updater';'Accept'='application/vnd.github+json'}
   $releases=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=30" -Headers $headers -TimeoutSec 15
   $choices=@(foreach($r in $releases) {
      if(-not $r.draft -and $r.tag_name -match '^v(\d+\.\d+\.\d+)$') {
         $v=[version]$Matches[1]
-        $a=@($r.assets | Where-Object {$_.name -eq 'OverscanModifier-Max2027.dlm'})
+        $a=@($r.assets | Where-Object {$_.name -eq $assetName})
         if($a.Count -eq 1) { [pscustomobject]@{Version=$v;Tag=$r.tag_name;Asset=$a[0]} }
      }
   })
   $next=$choices | Sort-Object Version -Descending | Select-Object -First 1
   if(-not $next -or $next.Version -le $current){tell "You're running the latest available build ($current).";return}
   $asset=$next.Asset
-  $url="https://github.com/$repo/releases/download/$($next.Tag)/OverscanModifier-Max2027.dlm"
+  $url="https://github.com/$repo/releases/download/$($next.Tag)/$assetName"
   if($asset.browser_download_url -ne $url -or $asset.digest -notmatch '^sha256:([0-9a-fA-F]{64})$'){throw 'Release does not contain a verified SHA-256 digest.'}
   $hash=$Matches[1].ToUpperInvariant()
   if([Windows.Forms.MessageBox]::Show("Update $current to $($next.Version)? The updater downloads the verified plugin and installs it after you close 3ds Max. Save your work before closing. One previous copy will be kept.",'OverscanModifier','YesNo','Question') -ne 'Yes'){return}

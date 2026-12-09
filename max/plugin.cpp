@@ -1,4 +1,4 @@
-// Native 3ds Max 2027 SDK integration. SDK build/runtime verification pending.
+// Native 3ds Max SDK integration (2025, 2026, 2027; see OVERSCAN_MAX_YEAR).
 #include <max.h>
 #include <gencam.h>
 #include <modstack.h>
@@ -17,12 +17,17 @@
 #include <utilapi.h>
 #include <notify.h>
 #include <log.h>
-#include <notifyParams.h>
+#if !defined(OVERSCAN_MAX_YEAR) || OVERSCAN_MAX_YEAR>=2027
+#include <notifyParams.h> // typed notification parameters (SDK 2027+)
+#endif
 #include "live_fov.hpp"
 #include "camera_adapter.hpp"
 #include <shellapi.h>
 #include "overscan.hpp"
 #include "resource.h"
+#ifndef OVERSCAN_MAX_YEAR
+#define OVERSCAN_MAX_YEAR 2027
+#endif
 #include "updater.hpp"
 using namespace overscan;
 namespace {
@@ -586,7 +591,13 @@ void preRender(void*,NotifyInfo*){
  }catch(...){}
 }
 void modNotification(void*,NotifyInfo* info){
- if(!info)return;auto* p=info->intcode==NOTIFY_PRE_MODIFIER_DELETED?GetNotifyParam<NOTIFY_PRE_MODIFIER_DELETED>(info):GetNotifyParam<NOTIFY_POST_MODIFIER_ADDED>(info);if(!p)return;
+ if(!info)return;
+#if OVERSCAN_MAX_YEAR>=2027
+ auto* p=info->intcode==NOTIFY_PRE_MODIFIER_DELETED?GetNotifyParam<NOTIFY_PRE_MODIFIER_DELETED>(info):GetNotifyParam<NOTIFY_POST_MODIFIER_ADDED>(info);
+#else
+ auto* p=static_cast<NotifyModAddDelParam*>(info->callParam);
+#endif
+ if(!p)return;
  if(!p->mod||!isOverscanClass(p->mod->ClassID()))return;auto* m=static_cast<OverscanMod*>(p->mod);
  try{if(info->intcode==NOTIFY_PRE_MODIFIER_DELETED)m->restore(p->node,true);
  else if(info->intcode==NOTIFY_POST_MODIFIER_ADDED&&m->fresh&&m->IsEnabled()){m->initDefaults();m->apply();}}catch(...){}

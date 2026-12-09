@@ -1,4 +1,4 @@
-name: Build 3ds Max 2027 plugin
+name: Build 3ds Max plugin
 on:
   push:
     branches: [build-max2027]
@@ -6,24 +6,31 @@ on:
 permissions:
   contents: write
 jobs:
-  max2027:
+  build:
+    name: Max ${{ matrix.max }}
     runs-on: windows-2022
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        max: [2025, 2026, 2027]
     steps:
       - uses: actions/checkout@v4
       - name: Download official Autodesk SDK
         shell: pwsh
+        env:
+          MAX_YEAR: ${{ matrix.max }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $sdk = Join-Path $env:RUNNER_TEMP 'SDK_3dsMax2027.msi'
-          $url = 'https://autodesk-adn-transfer.s3.us-west-2.amazonaws.com/ADN+Extranet/M%26E/Max/Autodesk+3ds+Max+2027/SDK_3dsMax2027.msi'
+          $sdk = Join-Path $env:RUNNER_TEMP "SDK_3dsMax$env:MAX_YEAR.msi"
+          $url = "https://autodesk-adn-transfer.s3.us-west-2.amazonaws.com/ADN+Extranet/M%26E/Max/Autodesk+3ds+Max+$env:MAX_YEAR/SDK_3dsMax$env:MAX_YEAR.msi"
           curl.exe --fail --location --retry 3 --output $sdk $url
-          if ($LASTEXITCODE) { throw 'SDK download failed' }
+          if ($LASTEXITCODE) { throw "SDK download failed: $url" }
           Get-FileHash $sdk -Algorithm SHA256
           $signature = Get-AuthenticodeSignature $sdk
           $signature | Format-List Status,StatusMessage,SignerCertificate
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Autodesk') { throw 'SDK Authenticode verification failed' }
-          $dest = Join-Path $env:RUNNER_TEMP 'MaxSDK2027'
+          $dest = Join-Path $env:RUNNER_TEMP "MaxSDK$env:MAX_YEAR"
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           $log = Join-Path $env:RUNNER_TEMP 'maxsdk-install.log'
           $p = Start-Process msiexec.exe -ArgumentList @('/a', ('"{0}"' -f $sdk), '/qn', ('TARGETDIR="{0}"' -f $dest), '/l*v', ('"{0}"' -f $log)) -Wait -PassThru
@@ -38,31 +45,44 @@ jobs:
           "MAXSDK_LIB=$($lib.Directory.FullName)" >> $env:GITHUB_ENV
       - name: Configure
         shell: pwsh
-        run: cmake -S . -B build-max2027 -G "Visual Studio 17 2022" -A x64 -DBUILD_MAX_PLUGIN=ON "-DMAXSDK_ROOT=$env:MAXSDK_ROOT" "-DMAXSDK_LIB=$env:MAXSDK_LIB"
+        run: cmake -S . -B build-max -G "Visual Studio 17 2022" -A x64 -DBUILD_MAX_PLUGIN=ON "-DOVERSCAN_MAX_YEAR=${{ matrix.max }}" "-DMAXSDK_ROOT=$env:MAXSDK_ROOT" "-DMAXSDK_LIB=$env:MAXSDK_LIB"
       - name: Build plugin
-        run: cmake --build build-max2027 --config Release --parallel
+        run: cmake --build build-max --config Release --parallel
       - name: Run core tests
-        run: ctest --test-dir build-max2027 -C Release --output-on-failure
+        run: ctest --test-dir build-max -C Release --output-on-failure
       - name: Verify native binary and package
         shell: pwsh
         run: |
-          $file = Get-Item build-max2027/Release/OverscanModifier.dlm
+          $file = Get-Item build-max/Release/OverscanModifier.dlm
           if ($file.Length -lt 1024) { throw 'Plugin is missing or unexpectedly small' }
-          Get-FileHash $file.FullName -Algorithm SHA256
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $file.FullName "dist/OverscanModifier-Max${{ matrix.max }}.dlm"
+          Get-FileHash "dist/OverscanModifier-Max${{ matrix.max }}.dlm" -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: OverscanModifier-Max2027-win64
-          path: build-max2027/Release/OverscanModifier.dlm
+          name: OverscanModifier-Max${{ matrix.max }}
+          path: dist/OverscanModifier-Max${{ matrix.max }}.dlm
           if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: build
+    if: contains(github.event.head_commit.message, '[publish-alpha]')
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish explicitly requested alpha release
-        if: contains(github.event.head_commit.message, '[publish-alpha]')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version=(Select-String -Path CMakeLists.txt -Pattern 'project\(OverscanModifier VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
           $tag="v$version"
-          $asset=Join-Path $env:RUNNER_TEMP 'OverscanModifier-Max2027.dlm'
-          Copy-Item build-max2027/Release/OverscanModifier.dlm $asset
-          gh release create $tag $asset --target "${{ github.sha }}" --latest --title "OverscanModifier $version Alpha (Max 2027)" --notes "Native build for 3ds Max 2027. Experimental preview; runtime validation pending."
+          $assets=@(Get-ChildItem dist -Filter 'OverscanModifier-Max*.dlm' | ForEach-Object FullName)
+          if ($assets.Count -ne 3) { throw "Expected 3 plugin builds, found $($assets.Count)" }
+          gh release create $tag @assets --target "${{ github.sha }}" --latest --title "OverscanModifier $version Alpha" --notes "Native builds for 3ds Max 2025, 2026 and 2027. Download the .dlm that matches your 3ds Max version. Experimental preview; runtime validation pending."
           if ($LASTEXITCODE) { throw "Release publishing failed" }
