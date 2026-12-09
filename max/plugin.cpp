@@ -136,7 +136,7 @@ public:
   auto border=CreateSolidBrush(on?cyan:RGB(62,62,62));FrameRect(dc,&r,border);DeleteObject(border);
   auto font=SendMessageW(b.hwndItem,WM_GETFONT,0,0);auto oldFont=font?SelectObject(dc,(HFONT)font):nullptr;
   const wchar_t* title=mode==0?L"Size":mode==1?L"Pixels":L"Percent";SIZE extent{};GetTextExtentPoint32W(dc,title,int(wcslen(title)),&extent);
-  int width=r.right-r.left,cy=(r.top+r.bottom)/2,icon=std::min(16,std::max(10,(r.bottom-r.top)-5));
+  int width=r.right-r.left,cy=(r.top+r.bottom)/2,icon=std::min(16,std::max(10,int(r.bottom-r.top)-5));
   int left=r.left+std::max(2,(width-icon-3-int(extent.cx))/2),cx=left+icon/2;
   auto p=CreatePen(PS_SOLID,1,cyan);auto gray=CreatePen(PS_SOLID,1,text);auto dash=CreatePen(PS_DOT,1,cyan);
   auto old=SelectObject(dc,p);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));SetBkMode(dc,TRANSPARENT);
@@ -189,7 +189,7 @@ public:
    SetDlgItemTextW(h,IDC_CAMERA_TYPE,kindName(k));double film=filmWidth(c,t),origFilm=originalFilm(c,t);
    SetDlgItemTextW(h,IDC_CURRENT_FILM,mm(film).c_str());
    if(!cameraSettings.overrideFilm){bool old=writing;writing=true;put(h,IDC_FILM,film);writing=old;}
-   double f=c->GetFOV(t);
+   double f=k==CameraKind::Standard?c->GetFOV(t):LocalCamera(c).projectionFov(t);
    if(k==CameraKind::Standard){if(auto* g=dynamic_cast<GenCamera*>(c))if(auto* l=dynamic_cast<LiveFov*>(g->GetFOVControl())){Interval v=FOREVER;f=l->original(t,v);}}
    else if(d.applied&&optics.appliedGate>0)f=2*std::atan(std::tan(f/2)/optics.appliedGate);
    SetDlgItemTextW(h,IDC_ORIGINAL_LENS,mm(focalFromFov(origFilm,f)).c_str());
@@ -268,7 +268,7 @@ public:
    if(cameraSettings.overrideFilm&&local.film.controller()&&local.film.controller()->IsAnimated())throw std::runtime_error("Animated sensor override unsupported");
    if(cameraSettings.overrideFilm&&!local.film.animatable())throw std::runtime_error("Film width track unavailable");
    // Zoom is a projection crop; inverse gate changes projection without changing DOF/lens animation.
-   double originalFov=c->GetFOV(t);if(projection.live()&&d.applied)originalFov=2*std::atan(std::tan(originalFov/2)/optics.appliedGate);
+   double originalFov=local.projectionFov(t);if(projection.live()&&d.applied)originalFov=2*std::atan(std::tan(originalFov/2)/optics.appliedGate);
    double original=local.originalFilmMM(t),target=cameraSettings.overrideFilm?optics.film:original;
    try{
     if(cameraSettings.overrideFilm){assignLive(local.film,t,target/original,true);cameraSettings.filmApplied=1;}
@@ -278,7 +278,7 @@ public:
     double actual=local.filmMM(t);if(std::abs(actual-target)>0.01)throw std::runtime_error("Camera rejected film width");
     // Verify the actual perspective after the parameter change whenever the camera reports a valid FOV.
     double expected=2*std::atan(std::tan(originalFov/2)*gate);
-    double actualFov=c->GetFOV(t);
+    double actualFov=local.projectionFov(t);
     if(originalFov>0.001&&originalFov<3.13&&std::abs(actualFov-expected)>0.002)throw std::runtime_error("Camera FOV did not match overscan");
     optics.appliedFilm=actual;
    }catch(...){try{detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);}catch(...){}cameraSettings.filmApplied=0;d.applied=0;if(optics.outputApplied)try{restore(n);}catch(...){}throw;}

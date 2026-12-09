@@ -58,6 +58,13 @@ struct LocalCamera{
   if(film){double raw=film.value(t);if(raw>0&&std::isfinite(raw))return raw;}
   throw std::runtime_error("Camera film width unavailable");
  }
+ double projectionFov(TimeValue t)const{
+  if(type==CameraKind::Physical){if(auto* p=dynamic_cast<MaxSDK::IPhysicalCamera*>(camera)){
+   Interval valid=FOREVER;double width=p->GetFilmWidth(t,valid),lens=p->GetEffectiveLensFocalLength(t,valid),zoom=p->GetCropZoomFactor(t,valid);
+   if(width>0&&lens>0&&zoom>0&&std::isfinite(width*lens*zoom))return 2*std::atan(width/(2*lens*zoom));
+  }}
+  return camera->GetFOV(t);
+ }
  double originalFilmMM(TimeValue t)const{
   double current=filmMM(t);if(film&&film.live()){auto raw=film.value(t);if(raw>0)return current*film.original(t)/raw;}return current;
  }
