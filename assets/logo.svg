@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Overscan Modifier</title>
+  <rect x="22" y="51" width="212" height="154" rx="17" fill="none" stroke="#16C8EC" stroke-width="15" stroke-linejoin="round"/>
+  <rect x="90" y="103" width="76" height="50" rx="9" fill="#F4C443"/>
+  <g fill="none" stroke="#16C8EC" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M49 78 L77 95 M49 78 H67 M49 78 V95"/>
+    <path d="M207 78 L179 95 M207 78 H189 M207 78 V95"/>
+    <path d="M207 178 L179 161 M207 178 H189 M207 178 V161"/>
+    <path d="M49 178 L77 161 M49 178 H67 M49 178 V161"/>
+  </g>
+</svg>
