@@ -341,7 +341,7 @@ public:
 OverscanMod* findModifier(INode* n,const OverscanMod* wanted){if(!n)return nullptr;Object* o=n->GetObjectRef();while(o&&o->SuperClassID()==GEN_DERIVOB_CLASS_ID){auto* d=static_cast<IDerivedObject*>(o);for(int k=0;k<d->NumModifiers();k++){auto* m=d->GetModifier(k);if(m&&m->ClassID()==kClass&&(!wanted||m==wanted))return static_cast<OverscanMod*>(m);}o=d->GetObjRef();}return nullptr;}
 INode* ownerNode(INode* root,const OverscanMod* mod){if(!root)return nullptr;if(findModifier(root,mod))return root;for(int j=0;j<root->NumberOfChildren();++j)if(auto* n=ownerNode(root->GetChildNode(j),mod))return n;return nullptr;}
 void modNotification(void*,NotifyInfo* info){
- if(!info||!info->callParam)return;auto* p=static_cast<NotifyModAddDelParam*>(info->callParam);
+ if(!info)return;auto* p=info->intcode==NOTIFY_PRE_MODIFIER_DELETED?GetNotifyParam<NOTIFY_PRE_MODIFIER_DELETED>(info):GetNotifyParam<NOTIFY_POST_MODIFIER_ADDED>(info);if(!p)return;
  if(!p->mod||p->mod->ClassID()!=kClass)return;auto* m=static_cast<OverscanMod*>(p->mod);
  try{if(info->intcode==NOTIFY_PRE_MODIFIER_DELETED)m->restore(p->node,true);
  else if(info->intcode==NOTIFY_POST_MODIFIER_ADDED&&m->fresh&&m->IsEnabled()&&m->automatic){m->initDefaults();m->apply();}}catch(...){}
