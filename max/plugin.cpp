@@ -57,6 +57,14 @@ constexpr Preset presets[]={
 void redrawGuide();
 class OverscanMod;
 INode* ownerNode(INode*,const OverscanMod*);
+// Every Overscan modifier in the scene (one per camera node).
+void collectMods(INode* root,std::vector<OverscanMod*>& out);
+std::vector<OverscanMod*> sceneMods(){std::vector<OverscanMod*> v;if(auto* i=GetCOREInterface())collectMods(i->GetRootNode(),v);return v;}
+// Last Render Setup output written by any Overscan modifier: incoming sync never
+// treats the plugin's own writes as a manual edit.
+struct LastWrite{int w=0,h=0;float par=0;bool valid=false;} lastWrite;
+void noteWrite(){auto* i=GetCOREInterface();if(!i)return;lastWrite={i->GetRendWidth(),i->GetRendHeight(),i->GetRendPixelAspect(),true};}
+bool isPluginWrite(int w,int h,double par){return lastWrite.valid&&w==lastWrite.w&&h==lastWrite.h&&std::abs(par-lastWrite.par)<1e-6;}
 OverscanMod* findModifier(INode* node, const OverscanMod* wanted=nullptr);
 CameraObject* baseCamera(INode* n){if(!n||!n->GetObjectRef())return nullptr;auto* b=n->GetObjectRef()->FindBaseObject();return b&&b->SuperClassID()==CAMERA_CLASS_ID?dynamic_cast<CameraObject*>(b):nullptr;}
 int uses(INode* root,CameraObject* cam,const OverscanMod* mod,bool countMod){if(!root)return 0;int res=countMod?(findModifier(root,mod)?1:0):(baseCamera(root)==cam?1:0);for(int j=0;j<root->NumberOfChildren();++j)res+=uses(root->GetChildNode(j),cam,mod,countMod);return res;}
@@ -87,7 +95,12 @@ public:
  void releaseKeys(){if(accelOwned){EnableAccelerators();accelOwned=false;}}
  void initDefaults(){
   auto* ip=GetCOREInterface();if(!ip)return;
-  if(fresh){fresh=false;d.pw=d.fullW=std::max(1,ip->GetRendWidth());d.ph=d.fullH=std::max(1,ip->GetRendHeight());d.par=ip->GetRendPixelAspect();d.left=d.right=d.top=d.bottom=0;d.omode=2;d.percent=0;d.rmode=2;d.renderValue=100;}
+  if(fresh){
+   fresh=false;d.pw=d.fullW=std::max(1,ip->GetRendWidth());d.ph=d.fullH=std::max(1,ip->GetRendHeight());d.par=ip->GetRendPixelAspect();d.left=d.right=d.top=d.bottom=0;d.omode=2;d.percent=0;d.rmode=2;d.renderValue=100;
+   // Scene plate: a new modifier inherits the plate and base output of the other
+   // cameras instead of reading another camera's expanded Render Setup output.
+   if(auto* donor=plateDonor()){d.pw=d.fullW=donor->d.pw;d.ph=d.fullH=donor->d.ph;d.par=donor->d.par;d.oldW=donor->d.oldW;d.oldH=donor->d.oldH;d.oldPar=donor->d.oldPar;}
+  }
   if(optics.film<=0){
    try{optics.film=filmWidth(baseCamera(selected()),ip->GetTime());}catch(...){optics.film=std::max(0.1f,ip->GetRendApertureWidth());}
    try{auto* c=ip->GetSelNodeCount()==1?baseCamera(ip->GetSelNode(0)):nullptr;if(!c)throw std::runtime_error("No camera");optics.cropLens=focalFromFov(optics.film,d.applied?d.oldFov:c->GetFOV(ip->GetTime()));}catch(...){optics.cropLens=50;}
@@ -96,6 +109,26 @@ public:
   snapshot();
  }
  void snapshot(){pendingOutput=false;auto* ip=GetCOREInterface();if(!ip)return;seenW=ip->GetRendWidth();seenH=ip->GetRendHeight();seenPar=ip->GetRendPixelAspect();try{if(auto* c=baseCamera(selected())){seenFilm=filmWidth(c,ip->GetTime());auto t=ip->GetTime();LocalCamera local(c);seenFov=kind(c)==CameraKind::Standard?c->GetFOV(t):local.projectionFov(t);seenLens=local.nominalLensMM(t);seenZoom=local.currentZoom(t);seenOriginalZoom=local.originalZoom(t);}}catch(...){} }
+ // ---- Scene-level plate and base output, shared by all Overscan modifiers ----
+ OverscanMod* plateDonor(){
+  OverscanMod* best=nullptr;
+  for(auto* m:sceneMods()){if(m==this||m->fresh)continue;if(!best||(m->IsEnabled()&&!m->cameraSettings.baked&&!(best->IsEnabled()&&!best->cameraSettings.baked)))best=m;}
+  return best;
+ }
+ OverscanMod* otherOutput(){for(auto* m:sceneMods())if(m!=this&&m->optics.outputApplied)return m;return nullptr;}
+ void shareBase(int w,int h,float par){for(auto* m:sceneMods()){m->d.oldW=w;m->d.oldH=h;m->d.oldPar=par;}d.oldW=w;d.oldH=h;d.oldPar=par;}
+ // Plate is common to the scene; overscan and render stay per camera. Other cameras
+ // update their lens compensation but only rewrite Render Setup if they own it.
+ void sharePlate(){
+  for(auto* m:sceneMods()){
+   if(m==this||(m->d.pw==d.pw&&m->d.ph==d.ph&&std::abs(m->d.par-d.par)<1e-9))continue;
+   m->d.pw=d.pw;m->d.ph=d.ph;m->d.par=d.par;
+   if(m->d.omode==0){m->d.fullW=d.pw+m->d.left+m->d.right;m->d.fullH=d.ph+m->d.top+m->d.bottom;}
+   m->clampRender();
+   if(m->IsEnabled()&&!m->cameraSettings.baked&&m->d.applied){try{m->apply(false,false);}catch(...){}}
+   SetSaveRequiredFlag(TRUE);
+  }
+ }
  void commitRenderDialog(){if(auto* i7=GetCOREInterface7();i7&&i7->RenderDialogOpen())i7->CommitRenderDialogParameters();}
  void captureLayout(HWND h){
   children.clear(); RECT r{};GetClientRect(h,&r);baseWidth=r.right;
@@ -122,7 +155,7 @@ public:
  RefTargetHandle GetReference(int) override{return nullptr;}
  void SetReference(int,RefTargetHandle) override{}
  RefResult NotifyRefChanged(const Interval&,RefTargetHandle,PartID&,RefMessage,BOOL) override{return REF_SUCCEED;}
- RefTargetHandle Clone(RemapDir& remap) override{auto* m=new OverscanMod(vrayVariant);m->d=d;m->optics=optics;m->cameraSettings=cameraSettings;m->fresh=fresh;m->syncFromRenderSetup=syncFromRenderSetup;BaseClone(this,m,remap);return m;}
+ RefTargetHandle Clone(RemapDir& remap) override{auto* m=new OverscanMod(vrayVariant);m->d=d;m->optics=optics;m->optics.outputApplied=0;m->cameraSettings=cameraSettings;m->fresh=fresh;m->syncFromRenderSetup=syncFromRenderSetup;BaseClone(this,m,remap);return m;}
  IOResult Save(ISave* s) override{if(Modifier::Save(s)!=IO_OK)return IO_ERROR;s->BeginChunk(kChunk);ULONG n=0;auto r=s->WriteVoid(&d,sizeof(d),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(d))return IO_ERROR;int a=syncFromRenderSetup?1:0;s->BeginChunk(kAutoChunk);n=0;r=s->WriteVoid(&a,sizeof(a),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(a))return IO_ERROR;s->BeginChunk(kOpticsChunk);n=0;r=s->WriteVoid(&optics,sizeof(optics),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(optics))return IO_ERROR;s->BeginChunk(kCameraChunk);r=s->WriteVoid(&cameraSettings,sizeof(cameraSettings),&n);s->EndChunk();return r==IO_OK&&n==sizeof(cameraSettings)?IO_OK:IO_ERROR;}
  IOResult Load(ILoad* s) override{if(Modifier::Load(s)!=IO_OK)return IO_ERROR;IOResult r;bool hasCamera=false;while((r=s->OpenChunk())==IO_OK){if(s->CurChunkID()==kChunk){Data tmp{};ULONG n=0;auto rr=s->ReadVoid(&tmp,sizeof(tmp),&n);if(rr!=IO_OK||n!=sizeof(tmp)||tmp.version!=1){s->CloseChunk();return IO_ERROR;}d=tmp;fresh=false;}else if(s->CurChunkID()==kAutoChunk){int a=1;ULONG n=0;if(s->ReadVoid(&a,sizeof(a),&n)!=IO_OK||n!=sizeof(a)){s->CloseChunk();return IO_ERROR;}syncFromRenderSetup=a!=0;}else if(s->CurChunkID()==kOpticsChunk){ULONG n=0;Optics o{};if(s->ReadVoid(&o,sizeof(o),&n)!=IO_OK||n!=sizeof(o)||o.version!=1){s->CloseChunk();return IO_ERROR;}optics=o;}else if(s->CurChunkID()==kCameraChunk){ULONG n=0;CameraSettings cs{};if(s->ReadVoid(&cs,sizeof(cs),&n)!=IO_OK||n!=sizeof(cs)||cs.version!=1){s->CloseChunk();return IO_ERROR;}cameraSettings=cs;hasCamera=true;}s->CloseChunk();}if(!hasCamera&&d.applied&&optics.oldFilm>0&&std::abs(optics.oldFilm-optics.appliedFilm)>1e-4){cameraSettings.overrideFilm=1;cameraSettings.filmApplied=1;}return r==IO_END?IO_OK:r;}
  Plan plan() const{Input i{{d.pw,d.ph},{d.left,d.right,d.top,d.bottom},static_cast<RenderMode>(d.rmode),d.renderValue,d.par,optics.exactHeight};if(d.omode==0)i.margin=fromSize(i.plate,{d.fullW,d.fullH});else if(d.omode==2){auto margins=fromPercent(i.plate,d.percent);int x=(margins.left+margins.right+1)/2,y=(margins.top+margins.bottom+1)/2;i.margin={x,x,y,y};}return calculate(i);}
@@ -250,11 +283,14 @@ public:
  void commitFields(HWND h,bool copy=false){
   KillTimer(h,kUpdateTimer);dirty=false;
   try{
+   const int beforeW=d.pw,beforeH=d.ph;const double beforePar=d.par;
    readFields(h);SetSaveRequiredFlag(TRUE);
+   const bool plateChanged=d.pw!=beforeW||d.ph!=beforeH||std::abs(d.par-beforePar)>1e-9;
    if(d.omode==0&&(lastEdit==IDC_PW||lastEdit==IDC_PH)){writing=true;put(h,IDC_OW,d.fullW);put(h,IDC_OH,d.fullH);writing=false;}
    auto p=plan();renderFields(h);SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);lastEdit=0;
    if(copy){clipboard(h,nukeNodes(plan()));refresh(h);status(h,L"Nuke nodes copied");return;}
    if(IsEnabled()&&!cameraSettings.baked){apply();status(h,L"Camera + render synced");}else{status(h,cameraSettings.baked?L"Baked":L"Modifier off");redrawGuide();}
+   if(plateChanged){sharePlate();redrawGuide();}
    refresh(h);
   }catch(const std::exception& e){status(h,wide(e.what()).c_str());try{refresh(h);}catch(...){}redrawGuide();}
  }
@@ -268,7 +304,7 @@ public:
   auto q=presets[j];d.pw=q.w;d.ph=q.h;d.par=1;
   if(d.omode==0){d.fullW=d.pw+d.left+d.right;d.fullH=d.ph+d.top+d.bottom;}
   if(q.film>0)optics.film=q.film;
-  lastEdit=0;try{clampRender();updateFields(h);commitFields(h);}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
+  lastEdit=0;try{clampRender();updateFields(h);commitFields(h);sharePlate();redrawGuide();}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
  }
  INode* selected(){auto* i=GetCOREInterface();if(i->GetSelNodeCount()==1){auto* n=i->GetSelNode(0);if(findModifier(n,this)==this)return n;}auto* n=ownerNode(i->GetRootNode(),this);if(!n)throw std::runtime_error("Camera not found");return n;}
  static bool isStandard(CameraObject* c){return kind(c)==CameraKind::Standard;}
@@ -282,23 +318,35 @@ public:
  void setBaseOutput(HWND h){
   if(auto* i7=GetCOREInterface7();i7&&i7->IsRenderActive())throw std::runtime_error("Render in progress");
   auto p=plan();auto* ip=GetCOREInterface();commitRenderDialog();
-  if(!optics.outputApplied){
+  // While any camera's overscan output is active, only record the scene base.
+  const bool active=optics.outputApplied||otherOutput();
+  if(!active){
    ip->SetRendPixelAspect(float(p.pixelAspect));ip->SetRendWidth(p.plate.w);ip->SetRendHeight(p.plate.h);
    if(ip->GetRendWidth()!=p.plate.w||ip->GetRendHeight()!=p.plate.h){ip->SetRendHeight(p.plate.h);ip->SetRendWidth(p.plate.w);}
    if(ip->GetRendWidth()!=p.plate.w||ip->GetRendHeight()!=p.plate.h||std::abs(ip->GetRendPixelAspect()-p.pixelAspect)>1e-5)throw std::runtime_error("Max output lock: check Render Setup");
+   noteWrite();
   }
-  d.oldW=p.plate.w;d.oldH=p.plate.h;d.oldPar=float(p.pixelAspect);
-  syncRenderDialog();snapshot();SetSaveRequiredFlag(TRUE);status(h,optics.outputApplied?L"Plate saved as base output":L"Plate set in Render Setup");
+  shareBase(p.plate.w,p.plate.h,float(p.pixelAspect));
+  syncRenderDialog();snapshot();SetSaveRequiredFlag(TRUE);status(h,active?L"Plate saved as scene base output":L"Plate set in Render Setup");
  }
  void setOutput(const Plan& p){
   auto* ip=GetCOREInterface();
-  if(!optics.outputApplied){d.oldW=ip->GetRendWidth();d.oldH=ip->GetRendHeight();d.oldPar=ip->GetRendPixelAspect();optics.outputApplied=1;}
+  if(!optics.outputApplied){
+   // One scene base: take it over from the camera that currently drives Render Setup,
+   // or capture Render Setup when no overscan output is active (first camera on).
+   OverscanMod* previous=nullptr;
+   for(auto* m:sceneMods())if(m!=this&&m->optics.outputApplied){if(!previous)previous=m;m->optics.outputApplied=0;}
+   if(previous&&previous->d.oldW>0)shareBase(previous->d.oldW,previous->d.oldH,previous->d.oldPar);
+   else shareBase(ip->GetRendWidth(),ip->GetRendHeight(),ip->GetRendPixelAspect());
+   optics.outputApplied=1;
+  }
   if(ip->GetRendWidth()!=p.render.w)ip->SetRendWidth(p.render.w);if(ip->GetRendHeight()!=p.render.h)ip->SetRendHeight(p.render.h);if(std::abs(ip->GetRendPixelAspect()-p.pixelAspect)>1e-6)ip->SetRendPixelAspect(float(p.pixelAspect));
   // Verify after both axes are set; Max may enforce an output aspect lock.
   if(ip->GetRendWidth()!=p.render.w||ip->GetRendHeight()!=p.render.h){ip->SetRendHeight(p.render.h);ip->SetRendWidth(p.render.w);}
-  d.appliedW=ip->GetRendWidth();d.appliedH=ip->GetRendHeight();d.appliedPar=ip->GetRendPixelAspect();
+  d.appliedW=ip->GetRendWidth();d.appliedH=ip->GetRendHeight();d.appliedPar=ip->GetRendPixelAspect();noteWrite();
  }
- void apply(bool commitDialog=true){
+ // takeOutput=false: update this camera's lens only, unless it already drives Render Setup.
+ void apply(bool commitDialog=true,bool takeOutput=true){
   if(syncing||!IsEnabled()||cameraSettings.baked)return;
   if(auto* i7=GetCOREInterface7();i7&&i7->IsRenderActive())throw std::runtime_error("Render in progress");
   struct Guard{bool& b;Guard(bool& x):b(x){b=true;}~Guard(){b=false;}} guard(syncing);
@@ -345,18 +393,19 @@ public:
     double actualFov=local.projectionFov(t);
     if(originalFov>0.001&&originalFov<3.13&&std::abs(actualFov-expected)>0.002)throw std::runtime_error("Camera FOV did not match overscan");
     optics.appliedFilm=actual;
-   }catch(...){try{detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);}catch(...){}cameraSettings.filmApplied=0;d.applied=0;if(optics.outputApplied)try{restore(n);}catch(...){}throw;}
+   }catch(...){try{detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);}catch(...){}cameraSettings.filmApplied=0;d.applied=0;if(optics.outputApplied)try{restore(n,true,false);}catch(...){}throw;}
   }
   d.applied=1;optics.appliedGate=gate;
-  setOutput(p);c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);d.appliedFov=c->GetFOV(t);
+  const bool writeOutput=takeOutput||optics.outputApplied;
+  if(writeOutput)setOutput(p);c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);d.appliedFov=c->GetFOV(t);
   auto b=p.plateInRender;d.gx0=b.x0/p.render.w;d.gy0=b.y0/p.render.h;d.gx1=b.x1/p.render.w;d.gy1=b.y1/p.render.h;
   // Only ask Max to repaint Render Setup when we actually changed a global setting.
   if(beforeW!=ip->GetRendWidth()||beforeH!=ip->GetRendHeight()||
      std::abs(beforePar-ip->GetRendPixelAspect())>1e-6||std::abs(beforeFilm-ip->GetRendApertureWidth())>1e-5)syncRenderDialog();
   snapshot();safeFrame(n);redrawGuide();
-  if(d.appliedW!=p.render.w||d.appliedH!=p.render.h||std::abs(d.appliedPar-p.pixelAspect)>1e-5)throw std::runtime_error("Max output lock: check Render Setup");
+  if(writeOutput&&(d.appliedW!=p.render.w||d.appliedH!=p.render.h||std::abs(d.appliedPar-p.pixelAspect)>1e-5))throw std::runtime_error("Max output lock: check Render Setup");
  }
- void restore(INode* n=nullptr,bool detach=true){
+ void restore(INode* n=nullptr,bool detach=true,bool handOver=true){
   if(!d.applied&&!optics.outputApplied)return;
   auto* ip=GetCOREInterface();if(!n)n=selected();auto* c=baseCamera(n);if(!c)return;
   if(isStandard(c)){
@@ -365,7 +414,16 @@ public:
    else if(d.applied&&std::abs(c->GetFOV(ip->GetTime())-d.appliedFov)<1e-5){SuspendAnimate();AnimateOff();c->SetFOV(ip->GetTime(),d.oldFov);ResumeAnimate();}
    if(cameraSettings.filmApplied&&optics.oldFilm>0&&std::abs(ip->GetRendApertureWidth()-optics.appliedFilm)<1e-4)ip->SetRendApertureWidth(float(optics.oldFilm));
   }else{LocalCamera local(c);detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);}
-  if(optics.outputApplied&&ip->GetRendWidth()==d.appliedW&&ip->GetRendHeight()==d.appliedH){ip->SetRendPixelAspect(d.oldPar);ip->SetRendWidth(d.oldW);ip->SetRendHeight(d.oldH);if(ip->GetRendWidth()!=d.oldW||ip->GetRendHeight()!=d.oldH){ip->SetRendHeight(d.oldH);ip->SetRendWidth(d.oldW);}}
+  // If this camera drove Render Setup and another camera's overscan is still on,
+  // hand the output to it; the scene base is only restored when the last one turns off.
+  if(optics.outputApplied&&handOver){
+   for(auto* m:sceneMods()){
+    if(m==this||!m->IsEnabled()||m->cameraSettings.baked||!m->d.applied)continue;
+    try{m->apply(false,true);}catch(...){}
+    if(!optics.outputApplied)break;
+   }
+  }
+  if(optics.outputApplied&&ip->GetRendWidth()==d.appliedW&&ip->GetRendHeight()==d.appliedH&&d.oldW>0&&d.oldH>0){ip->SetRendPixelAspect(d.oldPar);ip->SetRendWidth(d.oldW);ip->SetRendHeight(d.oldH);if(ip->GetRendWidth()!=d.oldW||ip->GetRendHeight()!=d.oldH){ip->SetRendHeight(d.oldH);ip->SetRendWidth(d.oldW);}noteWrite();}
   cameraSettings.filmApplied=0;d.applied=0;optics.outputApplied=0;c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);syncRenderDialog();snapshot();redrawGuide();
  }
  void EnableMod() override{
@@ -398,9 +456,13 @@ public:
   if(interactiveGuiBusy()||editingNumber(h)){pendingOutput=false;return;}
   if(auto* i7=GetCOREInterface7();i7&&i7->IsRenderActive())return;
   try{
-   const bool live=syncFromRenderSetup&&IsEnabled()&&!cameraSettings.baked;
+   // Only the camera that currently drives Render Setup listens to it. Others keep
+   // their own render settings, and changes written by any Overscan modifier
+   // (another camera turning on/off, base restore) are never adopted as manual edits.
+   const bool live=syncFromRenderSetup&&IsEnabled()&&!cameraSettings.baked&&optics.outputApplied;
    const int w=ip->GetRendWidth(),height=ip->GetRendHeight();const double par=ip->GetRendPixelAspect();
-   const bool changed=live&&(w!=seenW||height!=seenH||std::abs(par-seenPar)>1e-6);
+   bool changed=w!=seenW||height!=seenH||std::abs(par-seenPar)>1e-6;
+   if(changed&&(!live||isPluginWrite(w,height,par))){seenW=w;seenH=height;seenPar=par;pendingOutput=false;changed=false;}
    if(changed){
     // Wait for two consecutive identical reads: don't rewrite a partially edited
     // output size or an intermediate value when both dimensions are changing.
@@ -408,9 +470,11 @@ public:
      pendingW=w;pendingH=height;pendingPar=par;pendingOutput=true;return;
     }
     pendingOutput=false;
+    const bool parChanged=std::abs(d.par-par)>1e-9;
     d.rmode=3;d.renderValue=w;optics.exactHeight=height;d.par=par;clampRender();
     lastEdit=0;updateFields(h);
     try{apply(false);status(h,L"Synced from Render Setup");}catch(const std::exception& e){snapshot();status(h,wide(e.what()).c_str());}
+    if(parChanged)sharePlate();
     refresh(h);SetSaveRequiredFlag(TRUE);return;
    }
    pendingOutput=false;
@@ -475,12 +539,17 @@ public:
   if(LOWORD(wp)==IDC_PLUGIN_UPDATE){try{updater::launch(h,instance);}catch(const std::exception& e){if(m&&m->panel)m->status(m->panel,wide(e.what()).c_str());}return TRUE;}
   return FALSE;
  }
- void BeginEditParams(IObjParam* p,ULONG f,Animatable* prev) override{Modifier::BeginEditParams(p,f,prev);ip=p;initDefaults();int dialogId=IDD_OVERSCAN;try{auto k=kind(baseCamera(selected()));if(k==CameraKind::Physical||k==CameraKind::VRay)dialogId=IDD_OVERSCAN_LOCAL;}catch(...){}panel=p->AddRollupPage(instance,MAKEINTRESOURCEW(dialogId),dialog,name,reinterpret_cast<LPARAM>(this));about=p->AddRollupPage(instance,MAKEINTRESOURCEW(IDD_ABOUT),aboutDialog,L"About",reinterpret_cast<LPARAM>(this),APPENDROLL_CLOSED);if(IsEnabled()&&!cameraSettings.baked){try{if(!d.applied||!optics.outputApplied){apply();refresh(panel);status(panel,L"Camera + render synced");}else{seenW=d.appliedW;seenH=d.appliedH;seenPar=d.appliedPar;}}catch(const std::exception& e){status(panel,wide(e.what()).c_str());}}redrawGuide();}
+ void BeginEditParams(IObjParam* p,ULONG f,Animatable* prev) override{Modifier::BeginEditParams(p,f,prev);ip=p;initDefaults();int dialogId=IDD_OVERSCAN;try{auto k=kind(baseCamera(selected()));if(k==CameraKind::Physical||k==CameraKind::VRay)dialogId=IDD_OVERSCAN_LOCAL;}catch(...){}panel=p->AddRollupPage(instance,MAKEINTRESOURCEW(dialogId),dialog,name,reinterpret_cast<LPARAM>(this));about=p->AddRollupPage(instance,MAKEINTRESOURCEW(IDD_ABOUT),aboutDialog,L"About",reinterpret_cast<LPARAM>(this),APPENDROLL_CLOSED);if(IsEnabled()&&!cameraSettings.baked){try{
+    // Opening a camera's panel never takes Render Setup away from another camera.
+    if(!d.applied||(!optics.outputApplied&&!otherOutput())){apply(true,!otherOutput());refresh(panel);status(panel,L"Camera + render synced");}
+    else if(optics.outputApplied){seenW=d.appliedW;seenH=d.appliedH;seenPar=d.appliedPar;}
+    else{snapshot();status(panel,L"Lens synced; another camera drives Render Setup");}}catch(const std::exception& e){status(panel,wide(e.what()).c_str());}}redrawGuide();}
  void EndEditParams(IObjParam* p,ULONG f,Animatable* next) override{if(about){p->DeleteRollupPage(about);about=nullptr;}if(panel){KillTimer(panel,kPollTimer);KillTimer(panel,kUpdateTimer);if(dirty){try{readFields(panel);SetSaveRequiredFlag(TRUE);}catch(...){}dirty=false;}p->DeleteRollupPage(panel);}releaseKeys();panel=nullptr;ip=nullptr;Modifier::EndEditParams(p,f,next);}
 
 };
 OverscanMod* findModifier(INode* n,const OverscanMod* wanted){if(!n)return nullptr;Object* o=n->GetObjectRef();while(o&&o->SuperClassID()==GEN_DERIVOB_CLASS_ID){auto* d=static_cast<IDerivedObject*>(o);for(int k=0;k<d->NumModifiers();k++){auto* m=d->GetModifier(k);if(m&&isOverscanClass(m->ClassID())&&(!wanted||m==wanted))return static_cast<OverscanMod*>(m);}o=d->GetObjRef();}return nullptr;}
 INode* ownerNode(INode* root,const OverscanMod* mod){if(!root)return nullptr;if(findModifier(root,mod))return root;for(int j=0;j<root->NumberOfChildren();++j)if(auto* n=ownerNode(root->GetChildNode(j),mod))return n;return nullptr;}
+void collectMods(INode* root,std::vector<OverscanMod*>& out){if(!root)return;if(auto* m=findModifier(root))out.push_back(m);for(int j=0;j<root->NumberOfChildren();++j)collectMods(root->GetChildNode(j),out);}
 void modNotification(void*,NotifyInfo* info){
  if(!info)return;auto* p=info->intcode==NOTIFY_PRE_MODIFIER_DELETED?GetNotifyParam<NOTIFY_PRE_MODIFIER_DELETED>(info):GetNotifyParam<NOTIFY_POST_MODIFIER_ADDED>(info);if(!p)return;
  if(!p->mod||!isOverscanClass(p->mod->ClassID()))return;auto* m=static_cast<OverscanMod*>(p->mod);
