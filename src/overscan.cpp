@@ -24,7 +24,7 @@ Plan calculate(const Input& i){
  if(i.mode==RenderMode::Exact){r={roundSafe(i.value),i.exactHeight};size(r);s=std::min(double(r.w)/f.w,double(r.h)/f.h);}
  else if(i.mode==RenderMode::Height){r.h=roundSafe(i.value); if(!r.h)throw std::invalid_argument("Invalid height");r.w=ceilRatio(std::int64_t(f.w)*r.h,f.h);s=double(r.h)/f.h;}
  else {r.w=roundSafe(i.mode==RenderMode::Percent?f.w*i.value/100:i.value);if(!r.w)throw std::invalid_argument("Invalid width");r.h=ceilRatio(std::int64_t(f.h)*r.w,f.w);s=double(r.w)/f.w;}
- size(r);const double inv=1/s; const double px=(r.w*inv-f.w)/2,py=(r.h*inv-f.h)/2;
+ size(r);if(r.w>f.w||r.h>f.h)throw std::invalid_argument("Render cannot exceed overscan size");const double inv=1/s; const double px=(r.w*inv-f.w)/2,py=(r.h*inv-f.h)/2;
  return {i.plate,f,r,m,s,i.pixelAspect,inv,px,py,-m.left-px,-m.bottom-py,{-double(m.left),-double(m.bottom),double(i.plate.w+m.right),double(i.plate.h+m.top)},{(m.left+px)*s,(m.bottom+py)*s,(m.left+px+i.plate.w)*s,(m.bottom+py+i.plate.h)*s}};
 }
 double focalFromFov(double filmWidth,double radians){if(!std::isfinite(filmWidth)||filmWidth<=0||!std::isfinite(radians)||radians<=0||radians>=std::numbers::pi)throw std::invalid_argument("Invalid camera optics");return filmWidth/(2*std::tan(radians/2));}
