@@ -2,6 +2,9 @@
 
 Overscan Modifier for 3ds Max 2027. Alpha builds are published as GitHub releases.
 
+## Alpha 0.1.14
+- Releases are now published as the latest release, so the README has a direct download link. No plug-in changes from 0.1.13.
+
 ## Alpha 0.1.13
 - **Warning** checkbox in Viewport Labels (on by default) controls the NOT ACTIVE OUTPUT label and the pre-render warning. Not recommended to turn off.
 - **Pre-render warning:** if the camera in the active viewport has overscan applied but Render Setup holds another camera's output, Max logs a warning (Max log) and shows it in the prompt line for 15 s. The render is not stopped. Uses the active viewport camera; a render with a locked view/other camera is not checked yet.

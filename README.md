@@ -9,9 +9,9 @@
 
 | Platform | Direct download |
 | :--- | :--- |
-| 3ds Max 2027 · Windows 64-bit | **[Download Overscan Modifier — .dlm](https://github.com/javibravo-vfx/OverscanModifier-max/releases)** |
+| 3ds Max 2027 · Windows 64-bit | **[Download Overscan Modifier — .dlm](https://github.com/javibravo-vfx/OverscanModifier-max/releases/latest/download/OverscanModifier-Max2027.dlm)** |
 
-Download `OverscanModifier-Max2027.dlm` from the newest release, copy it to the 3ds Max `plugins` folder and restart Max. Updates can be installed from the modifier's **About › Check for updates**.
+Copy `OverscanModifier-Max2027.dlm` to the 3ds Max `plugins` folder and restart Max. Updates can be installed from the modifier's **About › Check for updates**.
 
 ## Features
 

@@ -27,7 +27,7 @@ inline void launch(HWND parent,HINSTANCE plugin) {
     wchar_t dll[32768]{};
     DWORD len=GetModuleFileNameW(plugin,dll,32768);
     if(!len||len>=32768)throw std::runtime_error("Cannot locate installed plugin");
-    std::wstring command=L"$dll="+literal(dll)+L";$maxPid="+std::to_wstring(GetCurrentProcessId())+L";$current=[version]'0.1.13';$ErrorActionPreference='Stop';\n";
+    std::wstring command=L"$dll="+literal(dll)+L";$maxPid="+std::to_wstring(GetCurrentProcessId())+L";$current=[version]'0.1.14';$ErrorActionPreference='Stop';\n";
     command+=LR"PS(
 Add-Type -AssemblyName System.Windows.Forms
 function tell($message) { [void][Windows.Forms.MessageBox]::Show($message,'OverscanModifier') }

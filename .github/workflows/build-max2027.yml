@@ -64,5 +64,5 @@ jobs:
           $tag="v$version"
           $asset=Join-Path $env:RUNNER_TEMP 'OverscanModifier-Max2027.dlm'
           Copy-Item build-max2027/Release/OverscanModifier.dlm $asset
-          gh release create $tag $asset --target "${{ github.sha }}" --prerelease --title "OverscanModifier $version Alpha (Max 2027)" --notes "Native build for 3ds Max 2027. Experimental preview; runtime validation pending."
+          gh release create $tag $asset --target "${{ github.sha }}" --latest --title "OverscanModifier $version Alpha (Max 2027)" --notes "Native build for 3ds Max 2027. Experimental preview; runtime validation pending."
           if ($LASTEXITCODE) { throw "Release publishing failed" }
