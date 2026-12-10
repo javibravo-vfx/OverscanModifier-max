@@ -46,5 +46,5 @@ Alpha software: test on a copy of your scene before production use.
 Created by **Javi Bravo**.
 
 <p align="center">
-  <a href="https://ko-fi.com/javibravovfx"><img src="assets/kofi-button.svg" width="200" alt="Support on Ko-fi"></a>
+  <a href='https://ko-fi.com/R6R51FQ52H' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi5.png?v=6' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
 </p>
