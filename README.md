@@ -45,6 +45,10 @@ Alpha software: test on a copy of your scene before production use.
 
 Created by **Javi Bravo**. Free for personal and commercial use. 3ds Max is a trademark of Autodesk, Inc.
 
+---
+
+<p align="center">If this saved you time on a shot and you'd like to support the project, buy me a coffee! ☕</p>
+
 <p align="center">
-  <a href="https://ko-fi.com/javibravovfx"><img src="assets/kofi-button.svg" width="200" alt="Buy Me a Coffee at ko-fi.com"></a>
+  <a href="https://ko-fi.com/javibravovfx"><img src="assets/kofi-button.svg" width="190" alt="Support me on Ko-fi"></a>
 </p>
