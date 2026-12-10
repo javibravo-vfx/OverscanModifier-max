@@ -39,6 +39,8 @@ Alpha software: test on a copy of your scene before production use.
 
 <br clear="right">
 
+If Overscan Modifier saves you time, you can support its development on [Ko-fi](https://ko-fi.com/javibravovfx). ☕
+
 ---
 
 [Changelog](CHANGELOG.md) · [Development](docs/DEVELOPMENT.md) · [Releases](https://github.com/javibravo-vfx/OverscanModifier-max/releases)
