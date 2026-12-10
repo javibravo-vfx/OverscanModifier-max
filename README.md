@@ -41,9 +41,9 @@ Alpha software: test on a copy of your scene before production use.
 
 ---
 
-[Changelog](CHANGELOG.md) · [Development](docs/DEVELOPMENT.md) · [Releases](https://github.com/javibravo-vfx/OverscanModifier-max/releases)
+[Changelog](CHANGELOG.md) · [Development](docs/DEVELOPMENT.md) · [Releases](https://github.com/javibravo-vfx/OverscanModifier-max/releases) · [MIT License](LICENSE)
 
-Created by **Javi Bravo**.
+Created by **Javi Bravo**. Free for personal and commercial use. 3ds Max is a trademark of Autodesk, Inc.
 
 <p align="center">
   <a href="https://ko-fi.com/javibravovfx"><img src="assets/kofi-button.svg" width="200" alt="Buy Me a Coffee at ko-fi.com"></a>
