@@ -50,5 +50,5 @@ Created by **Javi Bravo**. Free for personal and commercial use. 3ds Max is a tr
 <p align="center">If this saved you time on a shot and you'd like to support the project, buy me a coffee! ☕</p>
 
 <p align="center">
-  <a href="https://ko-fi.com/javibravovfx"><img src="assets/kofi-button.svg" width="190" alt="Support me on Ko-fi"></a>
+  <a href="https://ko-fi.com/javibravovfx"><img src="assets/kofi-button.svg" width="212" alt="Support me on Ko-fi"></a>
 </p>
