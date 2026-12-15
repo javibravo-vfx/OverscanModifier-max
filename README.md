@@ -15,6 +15,12 @@
 
 Copy the `.dlm` for your 3ds Max version to its `plugins` folder and restart Max. Updates can be installed from the modifier's **About › Check for updates**.
 
+## Watch the workflow
+
+[![Overscan Modifier in 3ds Max: render at half resolution with the plate framing preserved](docs/screenshots/demo.jpg)](https://github.com/javibravo-vfx/OverscanModifier-max/raw/refs/heads/main/docs/overscan-demo.mp4)
+
+[Watch or download the 41-second demo (MP4)](https://github.com/javibravo-vfx/OverscanModifier-max/raw/refs/heads/main/docs/overscan-demo.mp4) · Set overscan, scale the render and paste the three nodes into Nuke.
+
 ## Features
 
 <img src="docs/screenshots/panel.png" align="right" width="230" alt="Overscan Modifier panel in 3ds Max">
