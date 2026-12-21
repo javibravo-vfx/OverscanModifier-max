@@ -13,7 +13,9 @@
 | 3ds Max 2026 · Windows 64-bit | **[Download Overscan Modifier for Max 2026 — .dlm](https://github.com/javibravo-vfx/OverscanModifier-max/releases/latest/download/OverscanModifier-Max2026.dlm)** |
 | 3ds Max 2025 · Windows 64-bit | **[Download Overscan Modifier for Max 2025 — .dlm](https://github.com/javibravo-vfx/OverscanModifier-max/releases/latest/download/OverscanModifier-Max2025.dlm)** |
 
-Copy the `.dlm` for your 3ds Max version to its `plugins` folder and restart Max. Updates can be installed from the modifier's **About › Check for updates**.
+**Studio Installer:** install or update Overscan Modifier directly from the app catalogue (0.6.2 or later). Alternatively download the multi-version ZIP from the release and use Install from ZIP. Close Max first. If you previously installed a standalone `.dlm`, move that old copy out of the plugin search paths before restarting Max to avoid duplicate classes. Studio Installer manages its own copy in ApplicationPlugins.
+ 
+For the standalone download, copy the `.dlm` for your 3ds Max version to its `plugins` folder and restart Max. Updates for standalone installations can be installed from the modifier's **About › Check for updates**; use Studio Installer for its managed copy.
 
 ## Watch the workflow
 

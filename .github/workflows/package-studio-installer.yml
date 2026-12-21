@@ -1,0 +1,37 @@
+name: Package existing release for Studio Installer
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/package_studio_installer.py'
+      - '.github/workflows/package-studio-installer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: package-existing-studio-installer-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the current stable release without rebuilding binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release view --json tagName --jq .tagName)"
+          version="${tag#v}"
+          asset="OverscanModifier-v${version}.zip"
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$asset"; then
+            echo "$asset already exists; published packages are immutable."
+            exit 0
+          fi
+          mkdir -p dist
+          gh release download "$tag" --pattern 'OverscanModifier-Max2025.dlm' --pattern 'OverscanModifier-Max2026.dlm' --pattern 'OverscanModifier-Max2027.dlm' --dir dist
+          python3 tools/package_studio_installer.py --version "$version" --inputs dist --output dist
+          gh release upload "$tag" "dist/$asset"
