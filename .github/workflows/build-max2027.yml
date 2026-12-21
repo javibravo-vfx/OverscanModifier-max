@@ -84,5 +84,8 @@ jobs:
           $tag="v$version"
           $assets=@(Get-ChildItem dist -Filter 'OverscanModifier-Max*.dlm' | ForEach-Object FullName)
           if ($assets.Count -ne 3) { throw "Expected 3 plugin builds, found $($assets.Count)" }
+          python tools/package_studio_installer.py --version $version --inputs dist --output dist
+          if ($LASTEXITCODE) { throw "Studio Installer package failed" }
+          $assets += (Get-Item "dist/OverscanModifier-v$version.zip").FullName
           gh release create $tag @assets --target "${{ github.sha }}" --latest --title "OverscanModifier $version Alpha" --notes "Native builds for 3ds Max 2025, 2026 and 2027. Download the .dlm that matches your 3ds Max version. Experimental preview; runtime validation pending."
           if ($LASTEXITCODE) { throw "Release publishing failed" }
