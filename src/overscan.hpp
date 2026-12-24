@@ -18,7 +18,19 @@ struct Plan {
 };
 Margins fromSize(Size plate, Size full);
 Margins fromPercent(Size plate, double percent);
+// One percentage per axis, with equal margins on opposite edges.
+Margins fromPercents(Size plate,double width,double height);
+// The full image is what a single percentage gives on both axes (within the rounding to equal margins).
+bool isEvenPercent(Size plate,Size full,double percent);
 Plan calculate(const Input& input);
+// The same input with the render never larger than the full image. The wanted size itself is not touched,
+// so lowering the overscan and raising it again gives the render back.
+Input fitRender(Input input);
+// Full image typed in Size mode: never smaller than the plate and with equal margins on opposite edges.
+// An odd difference moves on in the direction of the edit, so a one-pixel spinner step never gets stuck.
+Size centeredFull(Size plate,Size wanted,Size previous);
+// Same proportions, within the pixel of rounding.
+bool sameShape(Size a,Size b);
 double focalFromFov(double filmWidth,double radians);
 double fovFromFocal(double filmWidth,double focal);
 double expandedFocal(double cropFocal,const Plan& p);
