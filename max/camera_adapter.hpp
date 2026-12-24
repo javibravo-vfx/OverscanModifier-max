@@ -58,8 +58,10 @@ struct LocalCamera{
   fov=findSlot(c,{L"fov",L"field_of_view"});
   zoom=findSlot(c,{L"zoom_factor",L"zoom"});
   specify=findSlot(c,{L"specify_fov",L"use_fov",L"specify_field_of_view"},true);
-  // Lens shift of the Physical camera, in % of the frame. V-Ray's own shift is not touched.
+  // Lens shift, a fraction of the frame. V-Ray: the Shift spinners are the *_offset parameters
+  // (its *_shift ones are the Tilt spinners, a perspective correction that needs no compensation).
   if(type==CameraKind::Physical){shiftX=findSlot(c,{L"horizontal_shift"});shiftY=findSlot(c,{L"vertical_shift"});}
+  if(type==CameraKind::VRay){shiftX=findSlot(c,{L"horizontal_offset"});shiftY=findSlot(c,{L"vertical_offset"});}
   if(type==CameraKind::Corona){
    // Corona has no Specify FOV switch. Compensate the FOV track when it is a true
    // angle parameter; otherwise scale the focal length (focal/gate is exact for a
@@ -125,8 +127,10 @@ void assignLive(const Slot& s,TimeValue t,double factor,bool linear){
 void detachLive(const Slot& s);
 // The shift is a fraction of the frame: with a wider frame the same value would move the picture
 // further and the plate would leave its place. Dividing by the gate keeps the offset in plate pixels.
-void assignShift(const LocalCamera& c,TimeValue t,double gate){
- for(const auto& s:{c.shiftX,c.shiftY})if(s&&s.animatable())assignLive(s,t,overscan::shiftMultiplier(gate),true);
+// Vertical: Physical measures it in frame widths, V-Ray in frame heights.
+void assignShift(const LocalCamera& c,TimeValue t,double gate,double verticalGate){
+ if(c.shiftX&&c.shiftX.animatable())assignLive(c.shiftX,t,overscan::shiftMultiplier(gate),true);
+ if(c.shiftY&&c.shiftY.animatable())assignLive(c.shiftY,t,overscan::shiftMultiplier(c.type==CameraKind::VRay?verticalGate:gate),true);
 }
 bool shiftMissing(const LocalCamera& c){
  for(const auto& s:{c.shiftX,c.shiftY})if(s&&s.animatable()&&!s.live())return true;

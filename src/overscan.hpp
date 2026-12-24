@@ -13,6 +13,7 @@ struct Plan {
  // Nuke lower-left, edge coordinates. Both boxes are half-open.
  Box bbox, plateInRender;
  double horizontalGateMultiplier() const { return render.w / (scale * plate.w); }
+ double verticalGateMultiplier() const { return render.h / (scale * plate.h); }
  bool centered() const { return margin.left==margin.right && margin.top==margin.bottom; }
 };
 Margins fromSize(Size plate, Size full);
