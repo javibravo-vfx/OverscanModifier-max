@@ -2,6 +2,9 @@
 
 Overscan Modifier for 3ds Max 2027. Alpha builds are published as GitHub releases.
 
+## Alpha 0.1.18
+- V-Ray Physical Camera: lens shift (Tilt & Shift › Shift, horizontal and vertical) is now compensated like the Physical camera's. Corona's shift is not compensated yet.
+
 ## Alpha 0.1.17
 - Physical camera: lens shift is now compensated, so the plate stays in place when the overscan is on. Before, the picture moved by the shift multiplied by the added overscan (25% shift with 50% overscan: 240 px on a 1920 plate). Animated shift included; turning the modifier off restores the original values and Bake All bakes them. Scenes saved with an older version are updated when the modifier's panel is opened. V-Ray lens shift is not compensated yet.
 

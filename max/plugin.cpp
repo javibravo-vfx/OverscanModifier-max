@@ -408,7 +408,7 @@ public:
     if(cameraSettings.overrideFilm){assignLive(local.film,t,target/original,true);cameraSettings.filmApplied=1;}
     else if(local.film.live()){detachLive(local.film);cameraSettings.filmApplied=0;}
     assignLive(projection,t,specify?gate:projectionZoomMultiplier(original,target,gate),!specify);
-    assignShift(local,t,gate);
+    assignShift(local,t,gate,p.verticalGateMultiplier());
     c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);
     double actual=local.filmMM(t);if(std::abs(actual-target)>0.01)throw std::runtime_error("Camera rejected film width");
     // Verify the actual perspective after the parameter change whenever the camera reports a valid FOV.
