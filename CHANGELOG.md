@@ -2,6 +2,10 @@
 
 Overscan Modifier for 3ds Max 2027. Alpha builds are published as GitHub releases.
 
+## Alpha 0.1.19
+- V-Ray Physical Camera: lens shift is now really compensated (0.1.18 looked for the wrong parameter and did nothing). The vertical shift is measured in frame widths, as the viewport shows it.
+- The panel says so when a camera's lens shift could not be compensated.
+
 ## Alpha 0.1.18
 - V-Ray Physical Camera: lens shift (Tilt & Shift › Shift, horizontal and vertical) is now compensated like the Physical camera's. Corona's shift is not compensated yet.
 
