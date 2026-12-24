@@ -16,6 +16,21 @@ int ceilRatio(std::int64_t n,std::int64_t d){auto x=(n+d-1)/d; if(x<1||x>limit)t
 }
 Margins fromSize(Size p,Size f){size(p);size(f);if(f.w<p.w||f.h<p.h)throw std::invalid_argument("Overscan cannot be smaller than plate");int x=f.w-p.w,y=f.h-p.h;return {x/2,x-x/2,y-y/2,y/2};}
 Margins fromPercent(Size p,double v){size(p);if(!std::isfinite(v)||v<0)throw std::invalid_argument("Invalid overscan percentage");return fromSize(p,{roundSafe(p.w*(1+v/100)),roundSafe(p.h*(1+v/100))});}
+Margins fromPercents(Size p,double w,double h){const auto a=fromPercent(p,w),b=fromPercent(p,h);const int x=(a.left+a.right+1)/2,y=(b.top+b.bottom+1)/2;return {x,x,y,y};}
+bool isEvenPercent(Size p,Size f,double v){const auto m=fromPercents(p,v,v);return std::abs(p.w+m.left+m.right-f.w)<=2&&std::abs(p.h+m.top+m.bottom-f.h)<=2;}
+Input fitRender(Input i){
+ const double w=double(i.plate.w)+i.margin.left+i.margin.right,h=double(i.plate.h)+i.margin.top+i.margin.bottom;
+ if(i.mode==RenderMode::Width)i.value=std::min(i.value,w);
+ else if(i.mode==RenderMode::Height)i.value=std::min(i.value,h);
+ else if(i.mode==RenderMode::Percent)i.value=std::min(i.value,100.0);
+ else{i.value=std::min(i.value,w);i.exactHeight=int(std::min(double(i.exactHeight),h));}
+ return i;
+}
+Size centeredFull(Size plate,Size wanted,Size previous){
+ auto axis=[](int p,int want,int old){if(want<=p)return p;if((want-p)%2==0)return want;return want<old||want>=limit?want-1:want+1;};
+ return {axis(plate.w,wanted.w,previous.w),axis(plate.h,wanted.h,previous.h)};
+}
+bool sameShape(Size a,Size b){return std::abs(double(a.w)*b.h-double(b.w)*a.h)<=std::max(a.w+a.h,b.w+b.h);}
 Plan calculate(const Input& i){
  size(i.plate);const auto m=i.margin; for(int n:{m.left,m.right,m.top,m.bottom})if(n<0||n>limit)throw std::invalid_argument("Invalid overscan margin");
  if(!std::isfinite(i.pixelAspect)||i.pixelAspect<=0||i.pixelAspect>10)throw std::invalid_argument("Invalid pixel aspect");

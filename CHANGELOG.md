@@ -2,6 +2,15 @@
 
 Overscan Modifier for 3ds Max 2027. Alpha builds are published as GitHub releases.
 
+## Alpha 0.1.20
+- **Percent has a width and a height value, with a padlock.** Closed (default), the height follows the width. Editing the height or clicking the padlock opens it; clicking it again gives the height the width's value. Coming from Size or Pixels with an uneven overscan, both values are kept and the padlock opens.
+- Clicking a Render output field and leaving it without changing the value no longer fixes the output size: at 100% it keeps following the overscan.
+- Lowering the overscan (or the plate) and raising it again gives the render size back. Before, it stayed at the smallest size reached.
+- Size mode: odd differences with the plate are rounded to equal margins and a size below the plate stops at the plate. Before, every other spinner step was refused and the camera stayed behind.
+- When the output size comes from Render Setup and the plate or the overscan change their proportions, the output follows them instead of keeping the old ones with padding.
+- Specify FOV can be switched on or off with the overscan on. Before, the overscan was lost until the modifier was turned off and on; it is now put right when the modifier's panel is opened.
+- Physical camera: vertical lens shift with an overscan that is not even (Size or Pixels) is compensated by the frame width.
+
 ## Alpha 0.1.19
 - V-Ray Physical Camera: lens shift is now really compensated (0.1.18 looked for the wrong parameter and did nothing). The vertical shift is measured in frame widths, as the viewport shows it.
 - The panel says so when a camera's lens shift could not be compensated.

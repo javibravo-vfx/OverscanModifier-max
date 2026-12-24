@@ -34,7 +34,7 @@ namespace {
 HINSTANCE instance{};
 const Class_ID kClass(0x6b4f2a17,0x19c00371), kVRayClass(0x6b4f2a19,0x19c00371);
 bool isOverscanClass(Class_ID id){return id==kClass||id==kVRayClass;}
-constexpr USHORT kChunk=0x6f01, kAutoChunk=0x6f02, kOpticsChunk=0x6f03, kCameraChunk=0x6f04;
+constexpr USHORT kChunk=0x6f01, kAutoChunk=0x6f02, kOpticsChunk=0x6f03, kCameraChunk=0x6f04, kPercentChunk=0x6f05;
 constexpr wchar_t name[]=L"Overscan Modifier";
 struct Data {
  int version=1, pw=3840,ph=2160, left=70,right=70,top=50,bottom=50;
@@ -49,6 +49,8 @@ struct Optics {
  double film=0, cropLens=0, oldFilm=0, appliedFilm=0, appliedGate=1;
 };
 struct CameraSettings {int version=1,overrideFilm=0,filmApplied=0,baked=0;};
+// Percent mode: height percentage (Data::percent is the width's). Locked: the height follows the width.
+struct PercentHeight {int version=1,locked=1;double height=0;};
 struct Preset {const wchar_t* name;int w,h;double film;};
 constexpr Preset presets[]={
  {L"Custom",0,0,0},{L"HD 1080p",1920,1080,0},{L"HD 720",1280,720,0},
@@ -80,7 +82,7 @@ class OverscanMod final:public Modifier {
 public:
  explicit OverscanMod(bool vray=false):vrayVariant(vray){}
  const bool vrayVariant;
- Data d; Optics optics; CameraSettings cameraSettings; IObjParam* ip=nullptr; HWND panel=nullptr,about=nullptr;
+ Data d; Optics optics; CameraSettings cameraSettings; PercentHeight pct; IObjParam* ip=nullptr; HWND panel=nullptr,about=nullptr;
  bool fresh=true, syncFromRenderSetup=true, writing=false, accelOwned=false, dirty=false, syncing=false;
  int lastEdit=0, seenW=0, seenH=0; double seenPar=0, seenFilm=0, seenFov=0, seenLens=0, seenZoom=0, seenOriginalZoom=0;
  int pendingW=0,pendingH=0;double pendingPar=0;
@@ -102,7 +104,7 @@ public:
  void initDefaults(){
   auto* ip=GetCOREInterface();if(!ip)return;
   if(fresh){
-   fresh=false;d.pw=d.fullW=std::max(1,ip->GetRendWidth());d.ph=d.fullH=std::max(1,ip->GetRendHeight());d.par=ip->GetRendPixelAspect();d.left=d.right=d.top=d.bottom=0;d.omode=2;d.percent=0;d.rmode=2;d.renderValue=100;
+   fresh=false;d.pw=d.fullW=std::max(1,ip->GetRendWidth());d.ph=d.fullH=std::max(1,ip->GetRendHeight());d.par=ip->GetRendPixelAspect();d.left=d.right=d.top=d.bottom=0;d.omode=2;d.percent=0;pct={};d.rmode=2;d.renderValue=100;
    // Scene plate: a new modifier inherits the plate and base output of the other
    // cameras instead of reading another camera's expanded Render Setup output.
    if(auto* donor=plateDonor()){d.pw=d.fullW=donor->d.pw;d.ph=d.fullH=donor->d.ph;d.par=donor->d.par;d.oldW=donor->d.oldW;d.oldH=donor->d.oldH;d.oldPar=donor->d.oldPar;}
@@ -128,9 +130,10 @@ public:
  void sharePlate(){
   for(auto* m:sceneMods()){
    if(m==this||(m->d.pw==d.pw&&m->d.ph==d.ph&&std::abs(m->d.par-d.par)<1e-9))continue;
+   const Size before=m->fullSize();
    m->d.pw=d.pw;m->d.ph=d.ph;m->d.par=d.par;
    if(m->d.omode==0){m->d.fullW=d.pw+m->d.left+m->d.right;m->d.fullH=d.ph+m->d.top+m->d.bottom;}
-   m->clampRender();
+   m->followShape(before);
    if(m->IsEnabled()&&!m->cameraSettings.baked&&m->d.applied){try{m->apply(false,false);}catch(...){}}
    SetSaveRequiredFlag(TRUE);
   }
@@ -177,14 +180,23 @@ public:
  RefTargetHandle GetReference(int) override{return nullptr;}
  void SetReference(int,RefTargetHandle) override{}
  RefResult NotifyRefChanged(const Interval&,RefTargetHandle,PartID&,RefMessage,BOOL) override{return REF_SUCCEED;}
- RefTargetHandle Clone(RemapDir& remap) override{auto* m=new OverscanMod(vrayVariant);m->d=d;m->optics=optics;m->optics.outputApplied=0;m->cameraSettings=cameraSettings;m->fresh=fresh;m->syncFromRenderSetup=syncFromRenderSetup;BaseClone(this,m,remap);return m;}
- IOResult Save(ISave* s) override{if(Modifier::Save(s)!=IO_OK)return IO_ERROR;s->BeginChunk(kChunk);ULONG n=0;auto r=s->WriteVoid(&d,sizeof(d),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(d))return IO_ERROR;int a=syncFromRenderSetup?1:0;s->BeginChunk(kAutoChunk);n=0;r=s->WriteVoid(&a,sizeof(a),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(a))return IO_ERROR;s->BeginChunk(kOpticsChunk);n=0;r=s->WriteVoid(&optics,sizeof(optics),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(optics))return IO_ERROR;s->BeginChunk(kCameraChunk);r=s->WriteVoid(&cameraSettings,sizeof(cameraSettings),&n);s->EndChunk();return r==IO_OK&&n==sizeof(cameraSettings)?IO_OK:IO_ERROR;}
- IOResult Load(ILoad* s) override{if(Modifier::Load(s)!=IO_OK)return IO_ERROR;IOResult r;bool hasCamera=false;while((r=s->OpenChunk())==IO_OK){if(s->CurChunkID()==kChunk){Data tmp{};ULONG n=0;auto rr=s->ReadVoid(&tmp,sizeof(tmp),&n);if(rr!=IO_OK||n!=sizeof(tmp)||tmp.version!=1){s->CloseChunk();return IO_ERROR;}d=tmp;fresh=false;}else if(s->CurChunkID()==kAutoChunk){int a=1;ULONG n=0;if(s->ReadVoid(&a,sizeof(a),&n)!=IO_OK||n!=sizeof(a)){s->CloseChunk();return IO_ERROR;}syncFromRenderSetup=a!=0;}else if(s->CurChunkID()==kOpticsChunk){ULONG n=0;Optics o{};if(s->ReadVoid(&o,sizeof(o),&n)!=IO_OK||n!=sizeof(o)||o.version!=1){s->CloseChunk();return IO_ERROR;}optics=o;}else if(s->CurChunkID()==kCameraChunk){ULONG n=0;CameraSettings cs{};if(s->ReadVoid(&cs,sizeof(cs),&n)!=IO_OK||n!=sizeof(cs)||cs.version!=1){s->CloseChunk();return IO_ERROR;}cameraSettings=cs;hasCamera=true;}s->CloseChunk();}if(!hasCamera&&d.applied&&optics.oldFilm>0&&std::abs(optics.oldFilm-optics.appliedFilm)>1e-4){cameraSettings.overrideFilm=1;cameraSettings.filmApplied=1;}return r==IO_END?IO_OK:r;}
- Plan plan() const{Input i{{d.pw,d.ph},{d.left,d.right,d.top,d.bottom},static_cast<RenderMode>(d.rmode),d.renderValue,d.par,optics.exactHeight};if(d.omode==0)i.margin=fromSize(i.plate,{d.fullW,d.fullH});else if(d.omode==2){auto margins=fromPercent(i.plate,d.percent);int x=(margins.left+margins.right+1)/2,y=(margins.top+margins.bottom+1)/2;i.margin={x,x,y,y};}return calculate(i);}
+ RefTargetHandle Clone(RemapDir& remap) override{auto* m=new OverscanMod(vrayVariant);m->d=d;m->optics=optics;m->optics.outputApplied=0;m->cameraSettings=cameraSettings;m->pct=pct;m->fresh=fresh;m->syncFromRenderSetup=syncFromRenderSetup;BaseClone(this,m,remap);return m;}
+ IOResult Save(ISave* s) override{if(Modifier::Save(s)!=IO_OK)return IO_ERROR;s->BeginChunk(kChunk);ULONG n=0;auto r=s->WriteVoid(&d,sizeof(d),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(d))return IO_ERROR;int a=syncFromRenderSetup?1:0;s->BeginChunk(kAutoChunk);n=0;r=s->WriteVoid(&a,sizeof(a),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(a))return IO_ERROR;s->BeginChunk(kOpticsChunk);n=0;r=s->WriteVoid(&optics,sizeof(optics),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(optics))return IO_ERROR;s->BeginChunk(kCameraChunk);r=s->WriteVoid(&cameraSettings,sizeof(cameraSettings),&n);s->EndChunk();if(r!=IO_OK||n!=sizeof(cameraSettings))return IO_ERROR;s->BeginChunk(kPercentChunk);n=0;r=s->WriteVoid(&pct,sizeof(pct),&n);s->EndChunk();return r==IO_OK&&n==sizeof(pct)?IO_OK:IO_ERROR;}
+ IOResult Load(ILoad* s) override{if(Modifier::Load(s)!=IO_OK)return IO_ERROR;IOResult r;bool hasCamera=false,hasPercent=false;while((r=s->OpenChunk())==IO_OK){if(s->CurChunkID()==kChunk){Data tmp{};ULONG n=0;auto rr=s->ReadVoid(&tmp,sizeof(tmp),&n);if(rr!=IO_OK||n!=sizeof(tmp)||tmp.version!=1){s->CloseChunk();return IO_ERROR;}d=tmp;fresh=false;}else if(s->CurChunkID()==kAutoChunk){int a=1;ULONG n=0;if(s->ReadVoid(&a,sizeof(a),&n)!=IO_OK||n!=sizeof(a)){s->CloseChunk();return IO_ERROR;}syncFromRenderSetup=a!=0;}else if(s->CurChunkID()==kOpticsChunk){ULONG n=0;Optics o{};if(s->ReadVoid(&o,sizeof(o),&n)!=IO_OK||n!=sizeof(o)||o.version!=1){s->CloseChunk();return IO_ERROR;}optics=o;}else if(s->CurChunkID()==kCameraChunk){ULONG n=0;CameraSettings cs{};if(s->ReadVoid(&cs,sizeof(cs),&n)!=IO_OK||n!=sizeof(cs)||cs.version!=1){s->CloseChunk();return IO_ERROR;}cameraSettings=cs;hasCamera=true;}else if(s->CurChunkID()==kPercentChunk){ULONG n=0;PercentHeight q{};if(s->ReadVoid(&q,sizeof(q),&n)!=IO_OK||n!=sizeof(q)||q.version!=1){s->CloseChunk();return IO_ERROR;}pct=q;hasPercent=true;}s->CloseChunk();}if(!hasPercent){pct={};pct.height=d.percent;}if(!hasCamera&&d.applied&&optics.oldFilm>0&&std::abs(optics.oldFilm-optics.appliedFilm)>1e-4){cameraSettings.overrideFilm=1;cameraSettings.filmApplied=1;}return r==IO_END?IO_OK:r;}
+ Plan plan() const{Input i{{d.pw,d.ph},{d.left,d.right,d.top,d.bottom},static_cast<RenderMode>(d.rmode),d.renderValue,d.par,optics.exactHeight};if(d.omode==0)i.margin=fromSize(i.plate,{d.fullW,d.fullH});else if(d.omode==2)i.margin=fromPercents(i.plate,d.percent,pct.locked?d.percent:pct.height);return calculate(fitRender(i));}
+ Size fullSize()const{try{return plan().expanded;}catch(...){return {0,0};}}
+ // An exact output size (taken from Render Setup) keeps its own proportions. When the plate or the overscan
+ // take another shape it would no longer fit: keep its width and let the height follow.
+ void followShape(Size before){
+  if(d.rmode!=3||before.w<1)return;const Size now=fullSize();
+  if(now.w>0&&!sameShape(before,now))d.rmode=0;
+ }
+ // A render size the user has just asked for is limited to the full image. Plate and overscan edits
+ // don't go through here: plan() fits the output without forgetting the wanted size.
  void clampRender(){
   Size f{d.pw+d.left+d.right,d.ph+d.top+d.bottom};
   if(d.omode==0)f={d.fullW,d.fullH};
-  else if(d.omode==2){auto m=fromPercent({d.pw,d.ph},d.percent);f={d.pw+2*((m.left+m.right+1)/2),d.ph+2*((m.top+m.bottom+1)/2)};}
+  else if(d.omode==2){const auto m=fromPercents({d.pw,d.ph},d.percent,pct.locked?d.percent:pct.height);f={d.pw+m.left+m.right,d.ph+m.top+m.bottom};}
   if(d.rmode==0)d.renderValue=std::min(d.renderValue,double(f.w));
   if(d.rmode==1)d.renderValue=std::min(d.renderValue,double(f.h));
   if(d.rmode==2)d.renderValue=std::min(d.renderValue,100.0);
@@ -201,7 +213,7 @@ public:
   spin->SetAutoScale(FALSE);spin->SetScale(step);ReleaseISpinner(spin);
   if(auto* edit=GetICustEdit(GetDlgItem(h,id))){edit->WantReturn(TRUE);edit->SetNotifyOnKillFocus(TRUE);ReleaseICustEdit(edit);}
  }
- void configureOverscanSpinners(HWND h){configureSpinner(h,IDC_OW,d.omode==2,d.omode==0?1.0f:0.0f,100000.0f,d.omode==2?0.1f:1.0f);configureSpinner(h,IDC_OH,false,d.omode==0?1.0f:0.0f,100000,1);}
+ void configureOverscanSpinners(HWND h){configureSpinner(h,IDC_OW,d.omode==2,d.omode==0?1.0f:0.0f,100000.0f,d.omode==2?0.1f:1.0f);configureSpinner(h,IDC_OH,d.omode==2,d.omode==0?1.0f:0.0f,100000.0f,d.omode==2?0.1f:1.0f);}
  void configureSpinners(HWND h){
   for(int id:{IDC_PW,IDC_PH,IDC_RVALUE,IDC_RHEIGHT})configureSpinner(h,id,false,1,100000,1);
   configureSpinner(h,IDC_PAR,true,0.001f,100,0.01f);configureSpinner(h,IDC_RSCALE,true,0.001f,100,0.1f);
@@ -211,7 +223,7 @@ public:
  static int integer(HWND h,int id){double v=number(h,id);if(v<0||v>100000||v!=std::floor(v))throw std::runtime_error("Expected integer, 0-100000");return int(v);}
  void put(HWND h,int id,double value){
   // Sync the spinner's internal value as well as its linked native edit.
-  if(auto* spin=GetISpinner(GetDlgItem(h,spinFor(id)))){bool floating=id==IDC_PAR||id==IDC_RSCALE||id==IDC_FILM||(id==IDC_OW&&d.omode==2);
+  if(auto* spin=GetISpinner(GetDlgItem(h,spinFor(id)))){bool floating=id==IDC_PAR||id==IDC_RSCALE||id==IDC_FILM||((id==IDC_OW||id==IDC_OH)&&d.omode==2);
    if(floating)spin->SetValue(float(value),FALSE);else spin->SetValue(int(value),FALSE);ReleaseISpinner(spin);}
   if(auto* edit=GetICustEdit(GetDlgItem(h,id))){std::wostringstream s;s.imbue(std::locale::classic());s.precision(10);s<<value;edit->SetText(s.str().c_str());ReleaseICustEdit(edit);}
  }
@@ -222,9 +234,9 @@ public:
  }
  void visibleModes(HWND h){
   auto show=[&](int id,bool on){ShowWindow(GetDlgItem(h,id),on?SW_SHOW:SW_HIDE);};
-  show(IDC_OH,d.omode!=2);show(IDC_SPIN_OH,d.omode!=2);show(IDC_HLABEL,d.omode!=2);
-  SetDlgItemTextW(h,IDC_OLABEL,d.omode==2?L"Total %:":d.omode==1?L"Each side:":L"Width:");
-  SetDlgItemTextW(h,IDC_HLABEL,d.omode==1?L"Top/bottom:":L"Height:");
+  show(IDC_PERCENT_LOCK,d.omode==2);InvalidateRect(GetDlgItem(h,IDC_PERCENT_LOCK),nullptr,TRUE);
+  SetDlgItemTextW(h,IDC_OLABEL,d.omode==2?L"Width %:":d.omode==1?L"Each side:":L"Width:");
+  SetDlgItemTextW(h,IDC_HLABEL,d.omode==2?L"Height %:":d.omode==1?L"Top/bottom:":L"Height:");
   SetDlgItemTextW(h,IDC_MODE_CAPTION,d.omode==0?L"Full image size":d.omode==1?L"Pixels per edge":L"Extra total size (%)");
   for(int id:{IDC_MODE_FULL,IDC_MODE_MARGIN,IDC_MODE_PERCENT})InvalidateRect(GetDlgItem(h,id),nullptr,TRUE);
  }
@@ -247,6 +259,25 @@ public:
   SelectObject(dc,oldBrush);SelectObject(dc,old);DeleteObject(p);DeleteObject(gray);DeleteObject(dash);if(oldFont)SelectObject(dc,oldFont);
   if(b.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
  }
+ // Padlock beside the caption: closed (cyan) = the height follows the width, open (gray) = one value each.
+ void drawLock(const DRAWITEMSTRUCT& b){
+  RECT r=b.rcItem;HDC dc=b.hDC;const bool on=pct.locked!=0;const auto color=on?RGB(103,204,212):RGB(170,170,170);
+  auto bg=CreateSolidBrush(RGB(82,82,82));FillRect(dc,&r,bg);DeleteObject(bg);
+  auto border=CreateSolidBrush(on?color:RGB(62,62,62));FrameRect(dc,&r,border);
+  const int side=std::min(int(r.right-r.left),int(r.bottom-r.top)),u=std::max(2,side/6),cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+  RECT body{cx-u*3/2,cy,cx+u*3/2+1,cy+u*2};auto fill=CreateSolidBrush(color);FillRect(dc,&body,fill);DeleteObject(fill);DeleteObject(border);
+  auto pen=CreatePen(PS_SOLID,std::max(1,side/14),color);auto old=SelectObject(dc,pen);
+  const int left=cx-u,right=cx+u,top=cy-u*2+(on?0:-1);
+  MoveToEx(dc,left,cy,nullptr);LineTo(dc,left,top);LineTo(dc,right,top);LineTo(dc,right,on?cy:top+u);
+  SelectObject(dc,old);DeleteObject(pen);
+  if(b.itemState&ODS_FOCUS){InflateRect(&r,-2,-2);DrawFocusRect(dc,&r);}
+ }
+ void toggleLock(HWND h){
+  KillTimer(h,kUpdateTimer);dirty=false;
+  const Size before=fullSize();
+  if(!pct.locked)pct.height=d.percent; // closing it: the height takes the width's value
+  pct.locked=pct.locked?0:1;followShape(before);lastEdit=0;updateFields(h);commitFields(h);
+ }
  void renderFields(HWND h,int except=0){
   auto p=plan();bool old=writing;writing=true;
   if(except!=IDC_RVALUE)put(h,IDC_RVALUE,p.render.w);
@@ -257,27 +288,36 @@ public:
  void updateFields(HWND h){
   writing=true;
   put(h,IDC_PW,d.pw);put(h,IDC_PH,d.ph);put(h,IDC_PAR,d.par);put(h,IDC_FILM,optics.film);CheckDlgButton(h,IDC_OVERRIDE_FILM,cameraSettings.overrideFilm?BST_CHECKED:BST_UNCHECKED);enableFilm(h);
-  put(h,IDC_OW,d.omode==2?d.percent:d.omode==1?d.left:d.fullW);put(h,IDC_OH,d.omode==1?d.top:d.fullH);
+  put(h,IDC_OW,d.omode==2?d.percent:d.omode==1?d.left:d.fullW);put(h,IDC_OH,d.omode==2?(pct.locked?d.percent:pct.height):d.omode==1?d.top:d.fullH);
   SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);
   CheckDlgButton(h,IDC_GUIDE,d.show?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_AUTO,syncFromRenderSetup?BST_CHECKED:BST_UNCHECKED);
   CheckDlgButton(h,IDC_LABEL_RENDER,optics.labelFlags&1?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_OVER,optics.labelFlags&2?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_PLATE,optics.labelFlags&4?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_WARN,optics.labelFlags&8?BST_CHECKED:BST_UNCHECKED);CheckDlgButton(h,IDC_LABEL_SCALE,optics.labelFlags&16?BST_CHECKED:BST_UNCHECKED);
   visibleModes(h);renderFields(h);writing=false;
  }
  void readFields(HWND h){
-  Data old=d;Optics previous=optics;
+  Data old=d;Optics previous=optics;const PercentHeight oldPct=pct;
+  // Leaving a render field without changing it also gets here: it must not fix the output size.
+  Size shownRender{0,0};double shownScale=0;const Size fullBefore=fullSize();
+  try{auto p=plan();shownRender=p.render;shownScale=p.scale*100;}catch(...){}
+  bool renderEdited=false;
   try{
    d.pw=integer(h,IDC_PW);d.ph=integer(h,IDC_PH);d.par=number(h,IDC_PAR);if(cameraSettings.overrideFilm)optics.film=number(h,IDC_FILM);
    if(cameraSettings.overrideFilm&&(optics.film<=0||optics.film>1000))throw std::runtime_error("Invalid film width");
-   if(lastEdit==IDC_RVALUE){d.rmode=0;d.renderValue=integer(h,IDC_RVALUE);}
-   else if(lastEdit==IDC_RHEIGHT){d.rmode=1;d.renderValue=integer(h,IDC_RHEIGHT);}
-   else if(lastEdit==IDC_RSCALE){d.rmode=2;d.renderValue=number(h,IDC_RSCALE);}
+   if(lastEdit==IDC_RVALUE){int v=integer(h,IDC_RVALUE);if(v!=shownRender.w){d.rmode=0;d.renderValue=v;renderEdited=true;}}
+   else if(lastEdit==IDC_RHEIGHT){int v=integer(h,IDC_RHEIGHT);if(v!=shownRender.h){d.rmode=1;d.renderValue=v;renderEdited=true;}}
+   else if(lastEdit==IDC_RSCALE){double v=number(h,IDC_RSCALE);if(std::abs(v-shownScale)>1e-3){d.rmode=2;d.renderValue=v;renderEdited=true;}}
    if(d.omode==0){
     if(lastEdit==IDC_PW||lastEdit==IDC_PH){d.fullW=d.pw+old.left+old.right;d.fullH=d.ph+old.top+old.bottom;}
-    else{d.fullW=integer(h,IDC_OW);d.fullH=integer(h,IDC_OH);}
+    else{const Size f=centeredFull({d.pw,d.ph},{integer(h,IDC_OW),integer(h,IDC_OH)},{old.fullW,old.fullH});d.fullW=f.w;d.fullH=f.h;}
    }else if(d.omode==1){d.left=d.right=integer(h,IDC_OW);d.top=d.bottom=integer(h,IDC_OH);}
-   else if(d.omode==2)d.percent=number(h,IDC_OW);
-   clampRender();auto p=plan();d.fullW=p.expanded.w;d.fullH=p.expanded.h;d.left=p.margin.left;d.right=p.margin.right;d.top=p.margin.top;d.bottom=p.margin.bottom;
-  }catch(...){d=old;optics=previous;throw;}
+   else if(d.omode==2){
+    const double w=number(h,IDC_OW),v=number(h,IDC_OH);
+    // A height of its own opens the padlock; a width moves both while it is closed.
+    if(pct.locked&&lastEdit==IDC_OH&&std::abs(v-old.percent)>1e-4)pct.locked=0;
+    d.percent=w;pct.height=pct.locked?w:v;
+   }
+   if(renderEdited)clampRender();followShape(fullBefore);auto p=plan();d.fullW=p.expanded.w;d.fullH=p.expanded.h;d.left=p.margin.left;d.right=p.margin.right;d.top=p.margin.top;d.bottom=p.margin.bottom;
+  }catch(...){d=old;optics=previous;pct=oldPct;throw;}
  }
  static std::wstring mm(double v){std::wostringstream o;o.imbue(std::locale::classic());o<<std::fixed<<std::setprecision(2)<<v<<L" mm";return o.str();}
  static std::wstring zoomText(double v){if(!std::isfinite(v)||v<=0)return L"-";std::wostringstream o;o.imbue(std::locale::classic());o<<std::fixed<<std::setprecision(4)<<v<<L"x";return o.str();}
@@ -308,7 +348,8 @@ public:
    const int beforeW=d.pw,beforeH=d.ph;const double beforePar=d.par;
    readFields(h);SetSaveRequiredFlag(TRUE);
    const bool plateChanged=d.pw!=beforeW||d.ph!=beforeH||std::abs(d.par-beforePar)>1e-9;
-   if(d.omode==0&&(lastEdit==IDC_PW||lastEdit==IDC_PH)){writing=true;put(h,IDC_OW,d.fullW);put(h,IDC_OH,d.fullH);writing=false;}
+   if(d.omode==2){writing=true;if(lastEdit!=IDC_OH)put(h,IDC_OH,pct.height);writing=false;InvalidateRect(GetDlgItem(h,IDC_PERCENT_LOCK),nullptr,TRUE);}
+   if(d.omode==0){writing=true;put(h,IDC_OW,d.fullW);put(h,IDC_OH,d.fullH);writing=false;}
    auto p=plan();renderFields(h);SendDlgItemMessageW(h,IDC_PRESET,CB_SETCURSEL,matchingPreset(),0);lastEdit=0;
    if(copy){clipboard(h,nukeNodes(plan(),cameraName()));refresh(h);status(h,L"Nuke nodes copied");return;}
    if(IsEnabled()&&!cameraSettings.baked){apply();status(h,L"Camera + render synced");}else{status(h,cameraSettings.baked?L"Baked":L"Modifier off");redrawGuide();}
@@ -318,15 +359,18 @@ public:
  }
  void changeMode(HWND h,int mode){
   if(mode==d.omode)return;KillTimer(h,kUpdateTimer);dirty=false;
-  try{readFields(h);auto p=plan();d.omode=mode;if(mode==1){d.left=d.right=(p.margin.left+p.margin.right+1)/2;d.top=d.bottom=(p.margin.top+p.margin.bottom+1)/2;}if(mode==2)d.percent=100.0*(double(p.expanded.w)/p.plate.w-1);lastEdit=0;writing=true;configureOverscanSpinners(h);updateFields(h);commitFields(h);}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
+  try{readFields(h);auto p=plan();d.omode=mode;if(mode==1){d.left=d.right=(p.margin.left+p.margin.right+1)/2;d.top=d.bottom=(p.margin.top+p.margin.bottom+1)/2;}if(mode==2){
+   // Nothing is lost coming from Size or Pixels: an uneven overscan opens the padlock.
+   d.percent=100.0*(double(p.expanded.w)/p.plate.w-1);pct.locked=isEvenPercent(p.plate,p.expanded,d.percent)?1:0;
+   pct.height=pct.locked?d.percent:100.0*(double(p.expanded.h)/p.plate.h-1);}followShape(p.expanded);lastEdit=0;writing=true;configureOverscanSpinners(h);updateFields(h);commitFields(h);}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
  }
  void preset(HWND h){
   int j=int(SendDlgItemMessageW(h,IDC_PRESET,CB_GETCURSEL,0,0));if(j<=0||j>=int(sizeof(presets)/sizeof(presets[0])))return;
   KillTimer(h,kUpdateTimer);dirty=false;
-  auto q=presets[j];d.pw=q.w;d.ph=q.h;d.par=1;
+  const Size before=fullSize();auto q=presets[j];d.pw=q.w;d.ph=q.h;d.par=1;
   if(d.omode==0){d.fullW=d.pw+d.left+d.right;d.fullH=d.ph+d.top+d.bottom;}
   if(q.film>0)optics.film=q.film;
-  lastEdit=0;try{clampRender();updateFields(h);commitFields(h);sharePlate();redrawGuide();}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
+  followShape(before);lastEdit=0;try{updateFields(h);commitFields(h);sharePlate();redrawGuide();}catch(const std::exception& e){status(h,wide(e.what()).c_str());}
  }
  INode* selected(){auto* i=GetCOREInterface();if(i->GetSelNodeCount()==1){auto* n=i->GetSelNode(0);if(findModifier(n,this)==this)return n;}auto* n=ownerNode(i->GetRootNode(),this);if(!n)throw std::runtime_error("Camera not found");return n;}
  static bool isStandard(CameraObject* c){return kind(c)==CameraKind::Standard;}
@@ -395,9 +439,11 @@ public:
    }else if(cameraSettings.filmApplied){if(std::abs(ip->GetRendApertureWidth()-optics.appliedFilm)<1e-4)ip->SetRendApertureWidth(float(optics.oldFilm));cameraSettings.filmApplied=0;}
    optics.appliedFilm=ip->GetRendApertureWidth();
   }else{
-   LocalCamera local(c);bool specify=local.explicitFov(t);Slot projection=specify?local.fov:local.zoom;
+   LocalCamera local(c);bool specify=local.explicitFov(t);
+   // Specify FOV was switched while the overscan was on: give the unused track back and drive the other one.
+   if(local.wrongTrack(t)){detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);cameraSettings.filmApplied=0;c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);}
+   Slot projection=specify?local.fov:local.zoom;
    if(!projection||!projection.animatable())throw std::runtime_error("Camera projection track unavailable");
-   if((specify&&local.zoom.live())||(!specify&&local.fov.live()))throw std::runtime_error("Disable modifier before changing FOV mode");
    if(cameraSettings.overrideFilm&&!local.film)throw std::runtime_error("Film width override unavailable");
    if(cameraSettings.overrideFilm&&local.film.controller()&&local.film.controller()->IsAnimated())throw std::runtime_error("Animated sensor override unsupported");
    if(cameraSettings.overrideFilm&&!local.film.animatable())throw std::runtime_error("Film width track unavailable");
@@ -408,7 +454,7 @@ public:
     if(cameraSettings.overrideFilm){assignLive(local.film,t,target/original,true);cameraSettings.filmApplied=1;}
     else if(local.film.live()){detachLive(local.film);cameraSettings.filmApplied=0;}
     assignLive(projection,t,specify?gate:projectionZoomMultiplier(original,target,gate),!specify);
-    assignShift(local,t,gate,p.verticalGateMultiplier());
+    assignShift(local,t,gate);
     c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);
     double actual=local.filmMM(t);if(std::abs(actual-target)>0.01)throw std::runtime_error("Camera rejected film width");
     // Verify the actual perspective after the parameter change whenever the camera reports a valid FOV.
@@ -506,7 +552,12 @@ public:
    // independent of the UI. Update labels only when optics actually change.
    auto* c=baseCamera(selected());if(!c)return;
    auto t=ip->GetTime();double film=filmWidth(c,t);
-   LocalCamera local(c);double fov=kind(c)==CameraKind::Standard?c->GetFOV(t):local.projectionFov(t);
+   LocalCamera local(c);
+   if(IsEnabled()&&!cameraSettings.baked&&d.applied&&local.wrongTrack(t)){
+    try{apply(false,false);status(h,L"Camera + render synced");}catch(const std::exception& e){snapshot();status(h,wide(e.what()).c_str());}
+    refresh(h);return;
+   }
+   double fov=kind(c)==CameraKind::Standard?c->GetFOV(t):local.projectionFov(t);
    double lens=local.nominalLensMM(t),zoom=local.currentZoom(t),originalZoom=local.originalZoom(t);
    if(std::abs(film-seenFilm)>1e-4||std::abs(fov-seenFov)>1e-7||std::abs(lens-seenLens)>1e-5||std::abs(zoom-seenZoom)>1e-6||std::abs(originalZoom-seenOriginalZoom)>1e-6){seenFilm=film;seenFov=fov;seenLens=lens;seenZoom=zoom;seenOriginalZoom=originalZoom;refresh(h);}
   }catch(...){snapshot();}
@@ -523,6 +574,7 @@ public:
   if(msg==WM_SIZE){m->layout(h);return FALSE;}
   if(msg==WM_CTLCOLORSTATIC&&reinterpret_cast<HWND>(lp)==GetDlgItem(h,IDC_EXTENDED_LENS)){SetTextColor(reinterpret_cast<HDC>(wp),RGB(103,204,212));SetBkMode(reinterpret_cast<HDC>(wp),TRANSPARENT);return reinterpret_cast<INT_PTR>(GetStockObject(NULL_BRUSH));}
   if(msg==WM_DRAWITEM&&wp>=IDC_MODE_FULL&&wp<=IDC_MODE_PERCENT){m->drawMode(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;}
+  if(msg==WM_DRAWITEM&&wp==IDC_PERCENT_LOCK){m->drawLock(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;}
   if(msg==WM_DESTROY){KillTimer(h,kPollTimer);KillTimer(h,kUpdateTimer);m->releaseKeys();return FALSE;}
   if(msg==WM_TIMER&&wp==kPollTimer){m->poll(h);return TRUE;}
   if(msg==WM_TIMER&&wp==kUpdateTimer){if(m->dirty)m->commitFields(h);else KillTimer(h,kUpdateTimer);return TRUE;}
@@ -541,6 +593,7 @@ public:
   if(id==IDC_PRESET&&code==CBN_SELCHANGE){m->preset(h);return TRUE;}
   if(code!=BN_CLICKED)return FALSE;
   if(id>=IDC_MODE_FULL&&id<=IDC_MODE_PERCENT){m->changeMode(h,id-IDC_MODE_FULL);return TRUE;}
+  if(id==IDC_PERCENT_LOCK){m->toggleLock(h);return TRUE;}
   if(id==IDC_PLUGIN_UPDATE){try{updater::launch(h,instance);}catch(const std::exception& e){m->status(h,wide(e.what()).c_str());}return TRUE;}
   if(id>=IDC_LABEL_RENDER&&id<=IDC_LABEL_PLATE){int bit=1<<(id-IDC_LABEL_RENDER);if(IsDlgButtonChecked(h,id)==BST_CHECKED)m->optics.labelFlags|=bit;else m->optics.labelFlags&=~bit;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
   if(id==IDC_LABEL_SCALE){if(IsDlgButtonChecked(h,id)==BST_CHECKED)m->optics.labelFlags|=16;else m->optics.labelFlags&=~16;SetSaveRequiredFlag(TRUE);redrawGuide();return TRUE;}
@@ -569,7 +622,7 @@ public:
  void BeginEditParams(IObjParam* p,ULONG f,Animatable* prev) override{Modifier::BeginEditParams(p,f,prev);ip=p;initDefaults();int dialogId=IDD_OVERSCAN;try{auto k=kind(baseCamera(selected()));if(k==CameraKind::Physical||k==CameraKind::VRay)dialogId=IDD_OVERSCAN_LOCAL;}catch(...){}panel=p->AddRollupPage(instance,MAKEINTRESOURCEW(dialogId),dialog,name,reinterpret_cast<LPARAM>(this));about=p->AddRollupPage(instance,MAKEINTRESOURCEW(IDD_ABOUT),aboutDialog,L"About",reinterpret_cast<LPARAM>(this),APPENDROLL_CLOSED);if(IsEnabled()&&!cameraSettings.baked){try{
     // Opening a camera's panel never takes Render Setup away from another camera.
     // Scenes saved before 0.1.17 have no lens shift compensation yet: apply it now.
-    const bool addShift=d.applied&&shiftMissing(LocalCamera(baseCamera(selected())));
+    LocalCamera local(baseCamera(selected()));const bool addShift=d.applied&&(shiftMissing(local)||local.wrongTrack(p->GetTime()));
     if(!d.applied||addShift||(!optics.outputApplied&&!otherOutput())){apply(true,!otherOutput());refresh(panel);status(panel,shiftUnsupported(LocalCamera(baseCamera(selected())))?L"Lens shift is not compensated":L"Camera + render synced");}
     else if(optics.outputApplied){seenW=d.appliedW;seenH=d.appliedH;seenPar=d.appliedPar;}
     else{snapshot();status(panel,L"Lens synced; another camera drives Render Setup");}}catch(const std::exception& e){status(panel,wide(e.what()).c_str());}}redrawGuide();}

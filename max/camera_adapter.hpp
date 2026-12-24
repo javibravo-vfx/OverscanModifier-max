@@ -118,6 +118,11 @@ struct LocalCamera{
   auto* ctrl=specify.controller();if(ctrl&&ctrl->IsAnimated())throw std::runtime_error("Animated Specify FOV switch unsupported");
   return specify.boolean(t)!=0;
  }
+ // The compensated track is not the one that sets the view (Specify FOV was switched afterwards).
+ bool wrongTrack(TimeValue t)const{
+  if((type!=CameraKind::Physical&&type!=CameraKind::VRay)||!specify)return false;
+  return specify.boolean(t)!=0?zoom.live()!=nullptr:fov.live()!=nullptr;
+ }
 };
 void assignLive(const Slot& s,TimeValue t,double factor,bool linear){
  if(!s||!s.animatable())throw std::runtime_error("Camera parameter controller unavailable");
@@ -131,10 +136,10 @@ void assignLive(const Slot& s,TimeValue t,double factor,bool linear){
 void detachLive(const Slot& s);
 // The shift is a fraction of the frame: with a wider frame the same value would move the picture
 // further and the plate would leave its place. Dividing by the gate keeps the offset in plate pixels.
-// Vertical: Physical measures it in frame heights, V-Ray in frame widths (measured in the viewport).
-void assignShift(const LocalCamera& c,TimeValue t,double gate,double verticalGate){
+// Both axes are fractions of the frame width, in Physical and in V-Ray.
+void assignShift(const LocalCamera& c,TimeValue t,double gate){
  if(c.shiftX&&c.shiftX.animatable())assignLive(c.shiftX,t,overscan::shiftMultiplier(gate),true);
- if(c.shiftY&&c.shiftY.animatable())assignLive(c.shiftY,t,overscan::shiftMultiplier(c.type==CameraKind::VRay?gate:verticalGate),true);
+ if(c.shiftY&&c.shiftY.animatable())assignLive(c.shiftY,t,overscan::shiftMultiplier(gate),true);
 }
 bool shiftMissing(const LocalCamera& c){
  for(const auto& s:{c.shiftX,c.shiftY})if(s&&s.animatable()&&!s.live())return true;
