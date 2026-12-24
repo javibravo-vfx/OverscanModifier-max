@@ -408,6 +408,7 @@ public:
     if(cameraSettings.overrideFilm){assignLive(local.film,t,target/original,true);cameraSettings.filmApplied=1;}
     else if(local.film.live()){detachLive(local.film);cameraSettings.filmApplied=0;}
     assignLive(projection,t,specify?gate:projectionZoomMultiplier(original,target,gate),!specify);
+    assignShift(local,t,gate);
     c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);
     double actual=local.filmMM(t);if(std::abs(actual-target)>0.01)throw std::runtime_error("Camera rejected film width");
     // Verify the actual perspective after the parameter change whenever the camera reports a valid FOV.
@@ -415,7 +416,7 @@ public:
     double actualFov=local.projectionFov(t);
     if(originalFov>0.001&&originalFov<3.13&&std::abs(actualFov-expected)>0.002)throw std::runtime_error("Camera FOV did not match overscan");
     optics.appliedFilm=actual;
-   }catch(...){try{detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);}catch(...){}cameraSettings.filmApplied=0;d.applied=0;if(optics.outputApplied)try{restore(n,true,false);}catch(...){}throw;}
+   }catch(...){try{detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);detachShift(local);}catch(...){}cameraSettings.filmApplied=0;d.applied=0;if(optics.outputApplied)try{restore(n,true,false);}catch(...){}throw;}
   }
   d.applied=1;optics.appliedGate=gate;
   const bool writeOutput=takeOutput||optics.outputApplied;
@@ -435,7 +436,7 @@ public:
    if(live){live->factor(1);if(detach&&live->source()){auto* original=live->source();bool locked=original->TestAFlag(A_LOCK_TARGET);original->SetAFlag(A_LOCK_TARGET);bool ok=g->SetFOVControl(original)!=FALSE;if(!locked)original->ClearAFlag(A_LOCK_TARGET);if(!ok)throw std::runtime_error("Original FOV controller restore failed");}}
    else if(d.applied&&std::abs(c->GetFOV(ip->GetTime())-d.appliedFov)<1e-5){SuspendAnimate();AnimateOff();c->SetFOV(ip->GetTime(),d.oldFov);ResumeAnimate();}
    if(cameraSettings.filmApplied&&optics.oldFilm>0&&std::abs(ip->GetRendApertureWidth()-optics.appliedFilm)<1e-4)ip->SetRendApertureWidth(float(optics.oldFilm));
-  }else{LocalCamera local(c);detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);}
+  }else{LocalCamera local(c);detachLive(local.fov);detachLive(local.zoom);detachLive(local.film);detachShift(local);}
   // If this camera drove Render Setup and another camera's overscan is still on,
   // hand the output to it; the scene base is only restored when the last one turns off.
   if(optics.outputApplied&&handOver){
@@ -468,7 +469,7 @@ public:
   if(MessageBoxW(h,L"Bake camera keys, render output and film override (if enabled)? The modifier will turn off.",L"Bake All",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES)return;
   apply();auto* c=checkedCamera(selected());
   if(isStandard(c)){auto* g=dynamic_cast<GenCamera*>(c);auto* live=g?dynamic_cast<LiveFov*>(g->GetFOVControl()):nullptr;if(!live)throw std::runtime_error("Live FOV not installed");auto* baked=sampleTrack(live);if(!g->SetFOVControl(baked)){baked->DeleteThis();throw std::runtime_error("Camera rejected baked controller");}}
-  else{LocalCamera local(c);for(auto slot:{local.fov,local.zoom,local.film})if(auto* live=slot.live()){auto* baked=sampleTrack(live);if(!slot.assign(baked)){baked->DeleteThis();throw std::runtime_error("Camera rejected baked track");}}}
+  else{LocalCamera local(c);for(auto slot:{local.fov,local.zoom,local.film,local.shiftX,local.shiftY})if(auto* live=slot.live()){auto* baked=sampleTrack(live);if(!slot.assign(baked)){baked->DeleteThis();throw std::runtime_error("Camera rejected baked track");}}}
   d.applied=0;optics.outputApplied=0;cameraSettings.filmApplied=0;cameraSettings.baked=1;Modifier::DisableMod();c->NotifyDependents(FOREVER,PART_ALL,REFMSG_CHANGE);snapshot();redrawGuide();refresh(h);SetSaveRequiredFlag(TRUE);status(h,L"Baked. Remove modifier to share.");
  }
  void poll(HWND h){
@@ -567,7 +568,9 @@ public:
  }
  void BeginEditParams(IObjParam* p,ULONG f,Animatable* prev) override{Modifier::BeginEditParams(p,f,prev);ip=p;initDefaults();int dialogId=IDD_OVERSCAN;try{auto k=kind(baseCamera(selected()));if(k==CameraKind::Physical||k==CameraKind::VRay)dialogId=IDD_OVERSCAN_LOCAL;}catch(...){}panel=p->AddRollupPage(instance,MAKEINTRESOURCEW(dialogId),dialog,name,reinterpret_cast<LPARAM>(this));about=p->AddRollupPage(instance,MAKEINTRESOURCEW(IDD_ABOUT),aboutDialog,L"About",reinterpret_cast<LPARAM>(this),APPENDROLL_CLOSED);if(IsEnabled()&&!cameraSettings.baked){try{
     // Opening a camera's panel never takes Render Setup away from another camera.
-    if(!d.applied||(!optics.outputApplied&&!otherOutput())){apply(true,!otherOutput());refresh(panel);status(panel,L"Camera + render synced");}
+    // Scenes saved before 0.1.17 have no lens shift compensation yet: apply it now.
+    const bool addShift=d.applied&&shiftMissing(LocalCamera(baseCamera(selected())));
+    if(!d.applied||addShift||(!optics.outputApplied&&!otherOutput())){apply(true,!otherOutput());refresh(panel);status(panel,L"Camera + render synced");}
     else if(optics.outputApplied){seenW=d.appliedW;seenH=d.appliedH;seenPar=d.appliedPar;}
     else{snapshot();status(panel,L"Lens synced; another camera drives Render Setup");}}catch(const std::exception& e){status(panel,wide(e.what()).c_str());}}redrawGuide();}
  void EndEditParams(IObjParam* p,ULONG f,Animatable* next) override{if(about){p->DeleteRollupPage(about);about=nullptr;}if(panel){KillTimer(panel,kPollTimer);KillTimer(panel,kUpdateTimer);if(dirty){try{readFields(panel);SetSaveRequiredFlag(TRUE);}catch(...){}dirty=false;}p->DeleteRollupPage(panel);}releaseKeys();panel=nullptr;ip=nullptr;Modifier::EndEditParams(p,f,next);}
