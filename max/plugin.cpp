@@ -570,7 +570,7 @@ public:
     // Opening a camera's panel never takes Render Setup away from another camera.
     // Scenes saved before 0.1.17 have no lens shift compensation yet: apply it now.
     const bool addShift=d.applied&&shiftMissing(LocalCamera(baseCamera(selected())));
-    if(!d.applied||addShift||(!optics.outputApplied&&!otherOutput())){apply(true,!otherOutput());refresh(panel);status(panel,L"Camera + render synced");}
+    if(!d.applied||addShift||(!optics.outputApplied&&!otherOutput())){apply(true,!otherOutput());refresh(panel);status(panel,shiftUnsupported(LocalCamera(baseCamera(selected())))?L"Lens shift is not compensated":L"Camera + render synced");}
     else if(optics.outputApplied){seenW=d.appliedW;seenH=d.appliedH;seenPar=d.appliedPar;}
     else{snapshot();status(panel,L"Lens synced; another camera drives Render Setup");}}catch(const std::exception& e){status(panel,wide(e.what()).c_str());}}redrawGuide();}
  void EndEditParams(IObjParam* p,ULONG f,Animatable* next) override{if(about){p->DeleteRollupPage(about);about=nullptr;}if(panel){KillTimer(panel,kPollTimer);KillTimer(panel,kUpdateTimer);if(dirty){try{readFields(panel);SetSaveRequiredFlag(TRUE);}catch(...){}dirty=false;}p->DeleteRollupPage(panel);}releaseKeys();panel=nullptr;ip=nullptr;Modifier::EndEditParams(p,f,next);}

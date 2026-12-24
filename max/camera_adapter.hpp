@@ -58,10 +58,14 @@ struct LocalCamera{
   fov=findSlot(c,{L"fov",L"field_of_view"});
   zoom=findSlot(c,{L"zoom_factor",L"zoom"});
   specify=findSlot(c,{L"specify_fov",L"use_fov",L"specify_field_of_view"},true);
-  // Lens shift, a fraction of the frame. V-Ray: the Shift spinners are the *_offset parameters
-  // (its *_shift ones are the Tilt spinners, a perspective correction that needs no compensation).
+  // Lens shift, a fraction of the frame. V-Ray: its Shift spinners are the horizontal_shift / vertical_shift
+  // parameters (the *_offset names are MAXScript aliases of them; Tilt is lens_tilt / lens_horizontal_tilt).
+  // Should a V-Ray version have real *_offset parameters, those are the Shift ones.
   if(type==CameraKind::Physical){shiftX=findSlot(c,{L"horizontal_shift"});shiftY=findSlot(c,{L"vertical_shift"});}
-  if(type==CameraKind::VRay){shiftX=findSlot(c,{L"horizontal_offset"});shiftY=findSlot(c,{L"vertical_offset"});}
+  if(type==CameraKind::VRay){
+   shiftX=findSlot(c,{L"horizontal_offset"});if(!shiftX)shiftX=findSlot(c,{L"horizontal_shift"});
+   shiftY=findSlot(c,{L"vertical_offset"});if(!shiftY)shiftY=findSlot(c,{L"vertical_shift"});
+  }
   if(type==CameraKind::Corona){
    // Corona has no Specify FOV switch. Compensate the FOV track when it is a true
    // angle parameter; otherwise scale the focal length (focal/gate is exact for a
@@ -127,14 +131,19 @@ void assignLive(const Slot& s,TimeValue t,double factor,bool linear){
 void detachLive(const Slot& s);
 // The shift is a fraction of the frame: with a wider frame the same value would move the picture
 // further and the plate would leave its place. Dividing by the gate keeps the offset in plate pixels.
-// Vertical: Physical measures it in frame widths, V-Ray in frame heights.
+// Vertical: Physical measures it in frame heights, V-Ray in frame widths (measured in the viewport).
 void assignShift(const LocalCamera& c,TimeValue t,double gate,double verticalGate){
  if(c.shiftX&&c.shiftX.animatable())assignLive(c.shiftX,t,overscan::shiftMultiplier(gate),true);
- if(c.shiftY&&c.shiftY.animatable())assignLive(c.shiftY,t,overscan::shiftMultiplier(c.type==CameraKind::VRay?verticalGate:gate),true);
+ if(c.shiftY&&c.shiftY.animatable())assignLive(c.shiftY,t,overscan::shiftMultiplier(c.type==CameraKind::VRay?gate:verticalGate),true);
 }
 bool shiftMissing(const LocalCamera& c){
  for(const auto& s:{c.shiftX,c.shiftY})if(s&&s.animatable()&&!s.live())return true;
  return false;
+}
+// True when this camera has a lens shift the modifier could not take over: say it instead of failing silently.
+bool shiftUnsupported(const LocalCamera& c){
+ if(c.type!=CameraKind::Physical&&c.type!=CameraKind::VRay)return false;
+ return !c.shiftX.live()||!c.shiftY.live();
 }
 void detachShift(const LocalCamera& c){detachLive(c.shiftX);detachLive(c.shiftY);}
 void detachLive(const Slot& s){
