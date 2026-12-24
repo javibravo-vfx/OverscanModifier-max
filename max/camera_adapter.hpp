@@ -1,6 +1,7 @@
 #pragma once
 #include <iparamb2.h>
 #include <Scene/IPhysicalCamera.h>
+#include "overscan.hpp"
 #include <units.h>
 #include <cwctype>
 #include <initializer_list>
@@ -48,7 +49,7 @@ Slot findSlot(CameraObject* c,std::initializer_list<const wchar_t*> names,bool b
 }
 struct LocalCamera{
  CameraObject* camera;CameraKind type;
- Slot film,fov,zoom,specify,focal;
+ Slot film,fov,zoom,specify,focal,shiftX,shiftY;
  LocalCamera(CameraObject* c):camera(c),type(kind(c)){
   if(type!=CameraKind::Physical&&type!=CameraKind::VRay&&type!=CameraKind::Corona)return;
   film=findSlot(c,{L"film_width_mm",L"film_width",L"film_gate",L"film_gate_mm",L"sensor_width",L"sensor_width_mm"});
@@ -57,6 +58,8 @@ struct LocalCamera{
   fov=findSlot(c,{L"fov",L"field_of_view"});
   zoom=findSlot(c,{L"zoom_factor",L"zoom"});
   specify=findSlot(c,{L"specify_fov",L"use_fov",L"specify_field_of_view"},true);
+  // Lens shift of the Physical camera, in % of the frame. V-Ray's own shift is not touched.
+  if(type==CameraKind::Physical){shiftX=findSlot(c,{L"horizontal_shift"});shiftY=findSlot(c,{L"vertical_shift"});}
   if(type==CameraKind::Corona){
    // Corona has no Specify FOV switch. Compensate the FOV track when it is a true
    // angle parameter; otherwise scale the focal length (focal/gate is exact for a
@@ -119,6 +122,17 @@ void assignLive(const Slot& s,TimeValue t,double factor,bool linear){
  if(!s.assign(live)){live->DeleteThis();throw std::runtime_error("Camera rejected controller");}
  live->assigning=false;
 }
+void detachLive(const Slot& s);
+// The shift is a fraction of the frame: with a wider frame the same value would move the picture
+// further and the plate would leave its place. Dividing by the gate keeps the offset in plate pixels.
+void assignShift(const LocalCamera& c,TimeValue t,double gate){
+ for(const auto& s:{c.shiftX,c.shiftY})if(s&&s.animatable())assignLive(s,t,overscan::shiftMultiplier(gate),true);
+}
+bool shiftMissing(const LocalCamera& c){
+ for(const auto& s:{c.shiftX,c.shiftY})if(s&&s.animatable()&&!s.live())return true;
+ return false;
+}
+void detachShift(const LocalCamera& c){detachLive(c.shiftX);detachLive(c.shiftY);}
 void detachLive(const Slot& s){
  if(auto* l=s.live()){
   auto* original=l->source();l->configure(1,l->linear());

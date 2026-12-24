@@ -33,6 +33,7 @@ double fovFromFocal(double filmWidth,double focal){if(!std::isfinite(filmWidth)|
 double expandedFocal(double cropFocal,const Plan& p){if(!std::isfinite(cropFocal)||cropFocal<=0)throw std::invalid_argument("Invalid focal length");return cropFocal/p.horizontalGateMultiplier();}
 double expandHorizontalFov(double radians,const Plan& p){if(!std::isfinite(radians)||radians<=0||radians>=std::numbers::pi)throw std::invalid_argument("Invalid perspective FOV");return 2*std::atan(std::tan(radians/2)*p.horizontalGateMultiplier());}
 double projectionZoomMultiplier(double originalFilm,double targetFilm,double gate){if(!std::isfinite(originalFilm)||!std::isfinite(targetFilm)||!std::isfinite(gate)||originalFilm<=0||targetFilm<=0||gate<=0)throw std::invalid_argument("Invalid physical camera projection");return targetFilm/(originalFilm*gate);}
+double shiftMultiplier(double gate){if(!std::isfinite(gate)||gate<=0)throw std::invalid_argument("Invalid physical camera projection");return 1/gate;}
 // Crop black outside adds a one-pixel black border in Nuke. Disable it to
 // keep the precise half-open overscan data window, with the plate as format.
 // Nuke node names: letters, digits and underscores, never starting with a digit.

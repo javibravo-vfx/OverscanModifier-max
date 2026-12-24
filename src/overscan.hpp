@@ -24,6 +24,8 @@ double expandedFocal(double cropFocal,const Plan& p);
 double expandHorizontalFov(double radians, const Plan& p);
 // A physical camera zoom scales the intrinsic focal length, not the physical lens.
 double projectionZoomMultiplier(double originalFilm,double targetFilm,double gate);
+// Lens shift (a fraction of the frame) that keeps the plate in place inside the expanded frame.
+double shiftMultiplier(double gate);
 std::string nukePrefix(const std::string& cameraName);
 // cameraName (optional) prefixes the node names, e.g. CAM_A_CG_To_Plate.
 std::string nukeNodes(const Plan& p,const std::string& cameraName={});

@@ -2,6 +2,9 @@
 
 Overscan Modifier for 3ds Max 2027. Alpha builds are published as GitHub releases.
 
+## Alpha 0.1.17
+- Physical camera: lens shift is now compensated, so the plate stays in place when the overscan is on. Before, the picture moved by the shift multiplied by the added overscan (25% shift with 50% overscan: 240 px on a 1920 plate). Animated shift included; turning the modifier off restores the original values and Bake All bakes them. Scenes saved with an older version are updated when the modifier's panel is opened. V-Ray lens shift is not compensated yet.
+
 ## Alpha 0.1.16
 - Native builds for **3ds Max 2025, 2026 and 2027** in every release (`OverscanModifier-Max2025.dlm`, `-Max2026.dlm`, `-Max2027.dlm`). Check for updates downloads the build for the running Max version. Max 2025/2026 builds compile against their official SDKs. Max 2025: tested in 3ds Max and working. Max 2026: runtime validation pending.
 
